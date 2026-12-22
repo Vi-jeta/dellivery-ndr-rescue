@@ -1,0 +1,64 @@
+# Dellivery | Rescue desk
+
+A single-process pilot for failed COD deliveries. The browser combines a desk inbox with a customer simulator. Messages stay in the app. No WhatsApp provider or outbound phone channel is connected.
+
+## Start on Windows
+Extract the zip, open PowerShell in the directory containing app.py and run
+
+    python -m venv .venv
+    .\.venv\Scripts\python -m pip install -r requirements.txt
+    .\.venv\Scripts\python -m uvicorn app:app --host 127.0.0.1 --port 8000
+
+Visit http://127.0.0.1:8000 and /docs. Python 3.11 tested. The public source includes 12 synthetic examples. The local ZIP includes 2,000 masked shipments. Place ndr_events.jsonl next to app.py to load an alternate feed before first launch. Offline mode never contacts Dellivery. SQLite persists across restarts. Use a new DB path for a fresh run. Keep one process and one replica.
+
+## Three-minute walkthrough
+1. Select an open shipment. Send “tomorrow evening” or “kal shaam”. If tomorrow is Sunday choose another day within three days. Read the proposed date and send “yes”. Watch the queued request become simulated.
+2. On a new shipment send “House 14, Green Park, near SBI ATM, 11001” then “110016” and “yes”. In offline mode 999999 models a rejected PIN. Live mode checks serviceability before writing.
+3. Try “UPI link bhej do” or “I never ordered this”. Confirm only after reviewing the proposal. TMS handles payment links.
+4. Take over another chat. Select Desk to send an approved template. Resume the bot to process future customer replies. Send STOP even during takeover. The phone is suppressed locally before remote sync.
+5. Unanswered chats receive one reminder after 30 minutes and transfer to a human after another 30. Answered but idle chats go to the desk after 30 minutes. These intervals are pilot assumptions. The first message is created at ingestion. A backlog cannot meet the original 30-minute target retroactively.
+
+## Sandbox
+The supplied v1.1 pack documents https://d2fx6o52qv8n2b.cloudfront.net/ . Create an isolated tenant once if needed. Keep its key private.
+
+    $tenant = Invoke-RestMethod -Method Post -Uri https://d2fx6o52qv8n2b.cloudfront.net/v1/sandbox/tenants -ContentType application/json -Body '{"name":"My pilot"}'
+    $env:TMS_KEY = $tenant.api_key
+    $env:DESK_PASSWORD = Read-Host "Desk password"
+    .\.venv\Scripts\python -m uvicorn app:app
+
+Use any username with that password. The key switches to sandbox.db and enables actual sandbox writes. Never reuse a DB across tenants or modes. Feed polling scans open pages of 50, repeats after 60 seconds and deduplicates by AWB. This assumes a single active case per shipment. Later NDRs for a previously imported AWB require lifecycle support before production. A single worker spaces requests 2.1 seconds apart, honors numeric Retry-After and backs off on failures. Do not share the key with competing workers.
+
+Chat state and the outbound job commit together. A unique client message id suppresses repeats. Each job retains the same Idempotency-Key across failures and restarts. The reattempt note carries that key. On uncertain retry the worker checks shipment history first. Matching bookings resolve without a POST, conflicting bookings enter review. Other writes rely on sandbox deduplication. After five unsuccessful attempts inspect the timeline manually. Do not generate a fresh booking to bypass review. STOP suppresses future chat locally even if the opt-out call fails. A request already in flight may finish. The client brief takes precedence over the sample annotation suggesting a final STOP acknowledgement.
+
+## Language and privacy
+English, Hinglish, Hindi and Tamil rules run locally. Optional LOCAL_MODEL names an installed local Ollama model on 127.0.0.1 port 11434 for ambiguous text classification. Use an offline model only. Structured labels can suggest a proposal but cannot execute tools. No third-party AI service is used. Numeric messages bypass the model. No model was needed for the regression run. Free-form phrasing and negation require further testing. Human replies use approved templates. Set OPS_CONTACT to a verified help channel. brands.json illustrates localized greetings, languages and action allowlists for Example Brand. Unconfigured brands use all supported actions. Only allowlisted intent words can reach the optional model.
+
+## Evaluation
+    python -m pytest -q
+    python -X utf8 evaluate.py sample_conversations.jsonl
+
+For public clones, download sample_conversations.jsonl from the [official pilot pack](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797841775583-dellivery_pack_v1.1.zip) and extract it first.
+
+report.txt covers all 300 supplied examples, including action, day offset, slot, address fields and malformed PIN prompts. The fixed Monday isolates relative dates from Sunday restrictions. These examples informed the rules. This is an in-sample regression, excluding prose expected_behaviour annotations, live writes and linguistic quality. Empty turns default to no_reply. Separate tests exercise the scheduler and lost-response path.
+
+### Official grader mode
+
+Set ENABLE_EVAL=1, DEMO_FEED=0 and a strong DESK_PASSWORD before startup. Leave TMS_KEY unset on a dedicated grading instance. These two routes bypass desk authentication only when enabled. Run behind HTTPS with one persistent process. Disable the flag after grading. Use synthetic sandbox credentials only.
+
+    POST /api/eval/conversations
+    {"awb":"YOUR_AWB","tms_api_key":"YOUR_SANDBOX_KEY"}
+
+    POST /api/eval/conversations/{id}/messages
+    {"text":"tomorrow evening"}
+
+Use the returned conversation_id for {id}. Confirm with yes. Both responses include messages as a list of text objects. The second waits for write completion and reconciliation. STOP returns no outbound text. Evaluator keys remain in memory. Repeat the start request after restart to reattach credentials and resume outstanding work. The dashboard shows evaluation cases to trusted operators. Do not log HTTP request bodies or access URLs. Restrict external access to the grader window.
+
+See [discovery and walkthrough](docs/discovery.md). The authenticated desk includes a customer simulator and a template-based takeover mode. Evaluator customers send messages through the grader endpoints.
+
+## Hosting and measurement
+    docker build -t rescue .
+    docker run --rm -p 127.0.0.1:8000:8000 -e DESK_PASSWORD -v rescue-demo:/data rescue
+
+Set DESK_PASSWORD in the shell first. Use a separate volume for sandbox. For a hosted pilot use a private Docker service, persistent /data, HTTPS, a strong password and one replica. Keep DB files private. Add role-based access, retention, encrypted storage, provider authentication and monitoring before handling real customers. The simulator shares operator privileges and must never be linked directly to customers.
+
+Contacted counts first outreach. Resolved counts completed requests including returns. Rescued % divides completed non-return requests by contacted shipments. Median resolution runs from local ingestion to completed write. The UI refreshes every five seconds. Recovery requests count successful or simulated non-return writes. ₹175 is the midpoint of ₹150–200 freight. MESSAGE_INR defaults to an illustrative ₹0.15 per outbound message. Potential savings assume every recovery avoids a return. Neither actual savings nor delivery success is established. To evaluate the four-week pilot, join final courier outcomes to compare RTO against 31% baseline and <24% target, reattempt delivery above 70%, median resolution under two hours and actual all-in cost per rescued shipment against ₹10.

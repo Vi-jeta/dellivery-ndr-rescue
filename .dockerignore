@@ -1,0 +1,9 @@
+*.db*
+.env*
+__pycache__/
+.pytest_cache/
+.venv/
+
+*.jsonl
+tenant*.json
+*.log

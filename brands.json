@@ -1,0 +1,1 @@
+{"Example Brand":{"languages":["en","hi"],"greeting":{"en":"Hello! ","hi":"नमस्ते! "},"allowed_actions":["reattempt","address_update","rto"]}}

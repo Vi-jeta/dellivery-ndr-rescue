@@ -1,0 +1,121 @@
+import os,uuid,json,time
+os.environ['DB']=':memory:'
+os.environ.pop('TMS_KEY',None)
+os.environ.pop('DESK_PASSWORD',None)
+os.environ.pop('ENABLE_EVAL',None)
+import app
+from agent import dt,turn
+from fastapi.testclient import TestClient
+
+def seed():
+    c=app.example(0)
+    c['awb']=uuid.uuid4().hex
+    c['customer']['phone']=c['awb']
+    app.ingest([c])
+    return c['awb']
+
+def send(i,t,mode='customer'):
+    return app.handle(i,dict(id=uuid.uuid4().hex,text=t,mode=mode))
+
+def test_reminder():
+    i=seed()
+    app.tick(time.time()+1802)
+    app.tick(time.time()+1803)
+    app.tick(time.time()+3700)
+    c=app.get(i)
+    assert c['status']=='human' and len(c['chat'])==3
+
+def test_stop():
+    i=seed()
+    send(i,'','take')
+    send(i,'STOP')
+    assert len(send(i,'hello')['chat'])==5
+    assert app.get(i)['status']=='blocked'
+    app.process()
+
+def test_confirmation():
+    i=seed()
+    assert send(i,'online pay')['status']=='open'
+    assert send(i,'yes')['status']=='queued'
+    send(i,'yes')
+    assert app.db.execute('select count(*) from jobs where awb=?',(i,)).fetchone()[0]==1
+    app.process()
+    assert app.get(i)['sync']=='simulated'
+
+def test_lost_response(monkeypatch):
+    i=seed()
+    c=app.get(i)
+    c.update(action='reattempt',status='queued',proposal={'slot':'morning','date':str(app.today())})
+    with app.db:
+        app.enqueue(c)
+        app.save(c)
+    writes=[]
+    def fake(route,op=None,data=None):
+        if op:
+            writes.append(op)
+            raise app.httpx.ReadTimeout('lost')
+        return {'timeline':[dict(event='REATTEMPT_SCHEDULED',detail=writes[0])]}
+    monkeypatch.setattr(app,'key','test')
+    monkeypatch.setattr(app,'api',fake)
+    app.process()
+    app.db.execute('update jobs set due=0')
+    app.process()
+    assert writes==[c['operation']] and app.get(i)['sync']=='reconciled'
+
+def test_calendar():
+    for text in ['tomorrow evening','2026-12-25 morning']:
+        c={'status':'open'}
+        turn(c,text,dt.date(2026,12,19))
+        assert not c.get('proposal')
+
+def test_api():
+    i=seed()
+    client=TestClient(app.app)
+    assert client.get('/').status_code==200
+    assert client.get('/cases/'+i).json()['awb']==i
+
+def test_exact_hooks(monkeypatch):
+    client=TestClient(app.app)
+    url='/api/eval/conversations'
+    params={'awb':'DEMO000000','tms_api_key':'test-key'}
+    monkeypatch.setenv('ENABLE_EVAL','0')
+    assert client.post(url,json=params).status_code==404
+    monkeypatch.setenv('ENABLE_EVAL','1')
+    monkeypatch.setenv('DESK_PASSWORD','private')
+    assert client.get('/cases').status_code==401
+    calls=[]
+    def tms(route,op=None,data=None,token=None):
+        assert token=='test-key'
+        if route.startswith('ndr?'): return {'data':[app.example(0)]}
+        if route.startswith('pincodes/'): return {'serviceable':not route.endswith('999999')}
+        calls.append((route,op,data))
+        return {}
+    monkeypatch.setattr(app,'api',tms)
+    start=client.post(url,json=params).json()
+    assert set(start)=={'conversation_id','messages'}
+    def reply(t):
+        return client.post(url+'/'+start['conversation_id']+'/messages',json={'text':t}).json()['messages']
+    reply('Flat 7, Park Road, near Lake, 999999')
+    assert 'PIN' in reply('yes')[-1]['text'] and not calls
+    reply('110001')
+    reply('yes')
+    assert len(calls)==1 and calls[0][0]=='shipments/DEMO000000/address'
+    assert reply('yes')==[]
+    assert reply('STOP')==[] and calls[-1][0].endswith('/opt-out')
+    assert reply('hello')==[] and len(calls)==2
+
+def test_brand():
+    c=dict(status='open',brand='Example Brand')
+    turn(c,'online payment')
+    assert c['status']=='human' and not c['proposal']
+
+def test_mask(monkeypatch):
+    import agent
+    monkeypatch.setenv('LOCAL_MODEL','mock')
+    prompts=[]
+    def record(*a,**kw):
+        prompts.append(kw['json']['prompt'])
+        raise ValueError
+    monkeypatch.setattr(agent.httpx,'post',record)
+    agent.local_intent('cash 9999999999 17 private street jane')
+    assert prompts and 'private' not in prompts[0] and '999999' not in prompts[0]
