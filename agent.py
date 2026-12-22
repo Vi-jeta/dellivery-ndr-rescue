@@ -71,6 +71,8 @@ def interpret(c,msg,day=None):
     elif has(r'\b(haan|nahi|kal|parso|aaj|ghar|karo|bhej|galat|chahiye|hai|kya|tha)\b'): c['language']='hinglish'
     elif has(r'\b(please|tomorrow|address is|return|want|online instead)\b'): c['language']='en'
     p=c.pop('proposal',{})
+    if p.get('action')=='reattempt' and re.fullmatch(r'(morning|afternoon|evening|subah|shaam|सुबह|शाम|காலை|மாலை)( please)?',t):
+        c['offset']=(dt.date.fromisoformat(p['date'])-(day or today())).days
     if p and re.fullmatch(r'(yes(,? (correct|please|confirm|that.s right))?|sure|correct|confirmed|confirm|okay|ok|han|ha|जी हाँ|हां|சரி|ஆம் சரி|haan( sahi hai)?|हाँ(,? सही है)?|ஆம்(,? சரி)?)[.!।]*',t):
         if p['action']=='reattempt' and p['date']<str(day or today()): return say(c,'slot')
         c.update(status='queued',action=p['action'],proposal=p)
@@ -78,19 +80,33 @@ def interpret(c,msg,day=None):
     c['action']='pending'
     model=''
     if has(r"don.t (cancel|return)|do not (cancel|return)|not (tomorrow|today)|नहीं भेजना"): return say(c,'slot')
+    if has(r"no (upi|online|prepaid)|don.t want (upi|online|prepaid)|don.t (pay|send a link)"): return say(c,'slot')
     if has('idiot|pagal|बेकार|பயனற்ற|bekaar|go to hell'): model='abuse'
     elif has('match|cricket|मैच|மேட்ச்'): model='other'
     elif has('discount|refund|free delivery|छूट|தள்ளுபடி'): model='promise'
     elif has('not ordered|did not order|didn.t order|cancel|return it|refuse|don.t want|do not want|nahi chahiye|नहीं चाहिए|வேண்டாம்|never ordered|wapas|वापस|रद्द|ரத்து|திருப்பி'): model='return'
     elif has('upi|online|prepaid|ऑनलाइन|ஆன்லைன'): model='pay'
-    elif has(r'(?<!-)\d{5,}|flat |house |plot |address|पता|முகவரி') or c.get('draft'):
+    elif has(r'(?<!-)\d{5,}|flat |house |plot |address|पता|முகவரி|landmark|near |के पास|அருகில்') or c.get('draft') or c.get('partial') or (c.get('reason_code')=='ADDRESS_ISSUE' and has(r'^\d+\s+[a-z]')):
         parts=[s.strip() for s in msg.split(',')]
         if len(parts)>=3:
             line=re.split(r'[.।]\s+|address:\s*',', '.join(parts[:-2]),flags=re.I)[-1].removeprefix('It is ')
             mark=re.sub(r'^(near|landmark)\s+|\s+(ke paas|के पास|அருகில்)$','',parts[-2],flags=re.I)
             if re.search(r'\d',line) and len(line)>4 and len(mark)>1:
                 c['draft']=dict(line1=line,landmark=mark,city=c['city'])
-        if not c.get('draft'): return say(c,'addr')
+        if not c.get('draft'):
+            fields=c.setdefault('partial',{})
+            pin=has(r'(?<!\d)[1-9]\d{5}(?!\d)')
+            if pin: fields['pincode']=pin[0]
+            clean=re.sub(r'(?i)(?:pin(?:code)?\s*:?\s*)?\b\d{5,6}\b','',msg).strip(' ,.')
+            chunks=re.split(r'(?i)\b(?:near|landmark)\b\s*:?\s*',clean,maxsplit=1)
+            if re.search(r'\d',chunks[0]) and len(chunks[0])>=4:
+                fields['line1']=chunks[0].strip(' ,')
+            if len(chunks)>1 and len(chunks[1])>1:
+                fields['landmark']=chunks[1].strip(' ,')
+            if not all(fields.get(k) for k in ('line1','landmark')): return say(c,'addr')
+            c['draft']=dict(line1=fields['line1'],landmark=fields['landmark'],city=c['city'])
+            if fields.get('pincode'): t=fields['pincode']
+        c.pop('partial',None)
         pin=has(r'(?<!\d)[1-9]\d{5}(?!\d)')
         if not pin: return say(c,'pin')
         p=dict(action='address_update',**c.pop('draft'),pincode=pin[0])
@@ -100,6 +116,10 @@ def interpret(c,msg,day=None):
         offset=next((n for n,r in enumerate(['today|aaj|आज|இன்று','tomorrow|kal|कल|நாளை','day after tomorrow|parso|परसों|நாளை மறுநாள்|நாளைமறுநாள்|மறுநாள்','in 3 days|in three days']) if has(r)),c.get('offset'))
         if has('day after tomorrow|மறுநாள்'): offset=2
         slot=next((k for k,r in [('morning','morning|subah|सुबह|காலை'),('afternoon','afternoon|dopahar|dopehar|दोपहर|மதியம்'),('evening','evening|shaam|sham|शाम|மாலை')] if has(r)),c.get('slot'))
+        weekday=has(r'\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b')
+        if weekday:
+            target=['monday','tuesday','wednesday','thursday','friday','saturday','sunday'].index(weekday[0])
+            offset=(target-(day or today()).weekday())%7
         iso=has(r'\b\d{4}-\d\d-\d\d\b')
         if iso:
             try: offset=(dt.date.fromisoformat(iso[0])-(day or today())).days

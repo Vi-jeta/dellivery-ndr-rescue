@@ -243,6 +243,10 @@ def message(awb:str,x:dict):
 
 app.include_router(desk)
 
+@app.get('/health')
+def health():
+    return {'status':'ok'}
+
 @app.exception_handler(RequestValidationError)
 async def invalid(request,exc):
     return JSONResponse({'detail':'Invalid request fields'},status_code=422)

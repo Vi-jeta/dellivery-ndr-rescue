@@ -119,3 +119,19 @@ def test_mask(monkeypatch):
     monkeypatch.setattr(agent.httpx,'post',record)
     agent.local_intent('cash 9999999999 17 private street jane')
     assert prompts and 'private' not in prompts[0] and '999999' not in prompts[0]
+
+def test_split_address():
+    c=dict(status='open',reason_code='ADDRESS_ISSUE',city='Delhi')
+    for t in ('Flat 72 Park Road','near Central School','110001','yes'):
+        turn(c,t)
+    assert c['proposal']==dict(action='address_update',city='Delhi',line1='Flat 72 Park Road',landmark='Central School',pincode='110001')
+
+def test_change_slot_and_negation():
+    c=dict(status='open')
+    day=dt.date(2026,12,21)
+    turn(c,'Tuesday morning',day)
+    turn(c,'evening please',day)
+    assert c['proposal']==dict(action='reattempt',date='2026-12-22',slot='evening')
+    turn(c,'do not cancel',day)
+    assert not c.get('proposal') and c['status']=='open'
+
