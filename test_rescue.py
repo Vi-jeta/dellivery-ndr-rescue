@@ -135,3 +135,45 @@ def test_change_slot_and_negation():
     turn(c,'do not cancel',day)
     assert not c.get('proposal') and c['status']=='open'
 
+
+def test_screenshot_flow(monkeypatch):
+    import agent
+    monkeypatch.setattr(agent,'today',lambda:dt.date(2026,12,26))
+    i=seed()
+    c=app.get(i)
+    c['proposal']={'action':'rto'}
+    with app.db: app.save(c)
+    c=send(i,'no can you please reattempt the delivery')
+    assert 'only help' not in c['chat'][-1][1] and not c.get('proposal')
+    c=send(i,'morning please')
+    assert 'Morning' in c['chat'][-1][1] and 'afternoon' not in c['chat'][-1][1]
+    assert '2026-12-27' not in dict(agent.choices(c)).values()
+    c=send(i,'tomorrow')
+    assert 'unavailable' in c['chat'][-1][1] and c['slot']=='morning'
+    c=send(i,'Monday')
+    assert c['proposal']==dict(action='reattempt',date='2026-12-28',slot='morning')
+    assert c['status']=='open'
+    assert send(i,'yes')['status']=='queued'
+    app.process()
+    assert app.get(i)['sync']=='simulated'
+
+def test_clock_conflict():
+    c=dict(status='open')
+    day=dt.date(2026,12,26)
+    text=turn(c,'morning tomorrow 2 pm',day)
+    assert 'unavailable' in text and 'conflict' in text and not c.get('proposal')
+    turn(c,'afternoon',day)
+    turn(c,'28/12',day)
+    assert c['proposal']['slot']=='afternoon'
+
+def test_split_languages():
+    for first,second in [('कल','सुबह'),('நாளை','காலை'),('kal','subah'),('tomorrow','morning')]:
+        c=dict(status='open')
+        for t in [first,second]: turn(c,t,dt.date(2026,12,21))
+        assert c['proposal']==dict(action='reattempt',date='2026-12-22',slot='morning')
+
+def test_loop_handoff():
+    c=dict(status='open')
+    a=turn(c,'please reattempt')
+    b=turn(c,'please reattempt')
+    assert a!=b and c['status']=='human'

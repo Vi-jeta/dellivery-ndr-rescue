@@ -85,6 +85,7 @@ def handle(awb,x):
         t=x.get('text','').strip()
         if c['status']=='blocked': return c
         if mode in ('take','resume') and c['status'] in ('open','human'):
+            c.pop('last_prompt',None)
             c.update(status='human' if mode=='take' else 'open',due=time.time()+1800)
             log(c,'System',c['status'])
         elif mode=='ops' and c['status']=='human' and t in ('slot','addr','prepaid','rto','redirect'):
@@ -233,7 +234,9 @@ def cases():
     return dict(rows=rows,live=bool(key),cost=float(os.getenv('MESSAGE_INR','0.15')))
 @desk.get('/cases/{awb}')
 def detail(awb):
-    with lock: return get(awb)
+    with lock:
+        c=get(awb)
+        return dict(c,choices=choices(c))
 @desk.post('/cases/{awb}')
 def message(awb:str,x:dict):
     if awb.startswith('eval_'):

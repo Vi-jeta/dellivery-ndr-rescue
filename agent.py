@@ -50,6 +50,80 @@ def local_intent(t):
         return json.loads(r.json()['response'])['intent']
     except Exception: return ''
 
+SLOTS=('morning','afternoon','evening')
+def local(c,values):
+    return values[{'hi':1,'ta':2,'hinglish':3}.get(c.get('language'),0)]
+
+def slot_label(c,slot):
+    return local(c,[SLOTS,('सुबह','दोपहर','शाम'),('காலை','மதியம்','மாலை'),('subah','dopahar','shaam')])[SLOTS.index(slot)]
+
+def dates(base):
+    return [d for n in range(4) if (d:=base+dt.timedelta(days=n)).weekday()!=6]
+
+def date_label(c,d):
+    days=local(c,['Mon Tue Wed Thu Fri Sat','सोम मंगल बुध गुरु शुक्र शनि','திங்கள் செவ்வாய் புதன் வியாழன் வெள்ளி சனி','Som Mangal Budh Guru Shukr Shani'])
+    return days.split()[d.weekday()]+' '+d.strftime('%d/%m')
+
+def choices(c):
+    if c['status']!='open': return []
+    if c.get('proposal'):
+        return [(local(c,['Confirm','हाँ','ஆம்','Haan']), 'yes'),(local(c,['Change','बदलें','மாற்று','Badlein']),'change')]
+    if c.get('time_conflict'): return [(slot_label(c,k),k) for k in SLOTS]
+    if c.get('delivery_date'): return [(slot_label(c,k),k) for k in SLOTS]
+    if c.get('slot') or c.get('scheduling') or (c.get('action')=='pending' and not c.get('draft') and not c.get('partial')) or (not c.get('answered') and c.get('reason_code') in ('CUSTOMER_NOT_REACHABLE','FUTURE_DELIVERY_REQUESTED')):
+        return [(date_label(c,d),str(d)) for d in dates(today())]
+    return []
+
+def schedule(c,t,base,previous):
+    slot=next((k for k,r in zip(SLOTS,[r'morning|subah|सुबह|காலை',r'afternoon|dopahar|dopehar|दोपहर|மதியம்',r'evening|shaam|sham|शाम|மாலை']) if re.search(r,t)),None)
+    offsets=['today|aaj|आज|இன்று',r'tomorrow|tmrw|\bkal\b|कल|நாளை','day after tomorrow|parso|परसों|மறுநாள்','in 3 days|in three days']
+    n=next((i for i in (2,3,1,0) if re.search(offsets[i],t)),None)
+    weekday=re.search(r'\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun)\b',t)
+    if weekday: n=(['mon','tue','wed','thu','fri','sat','sun'].index(weekday[0][:3])-base.weekday())%7
+    iso=re.search(r'\b\d{4}-\d\d-\d\d\b',t)
+    if iso:
+        try: n=(dt.date.fromisoformat(iso[0])-base).days
+        except ValueError: n=-1
+    short=re.search(r'\b(\d{1,2})/(\d{1,2})\b',t)
+    if short:
+        n=next((i for i in range(4) if ((base+dt.timedelta(days=i)).day,(base+dt.timedelta(days=i)).month)==tuple(map(int,short.groups()))),-1)
+    clock=re.search(r'\b(1[0-2]|[1-9])(?::[0-5]\d)?\s*([ap])\.?m\b',t)
+    if clock:
+        hour=int(clock[1])%12+(12 if clock[2]=='p' else 0)
+        implied='morning' if hour<12 else 'afternoon' if hour<17 else 'evening'
+        if slot and slot!=implied:
+            c.update(time_conflict=True,slot=None,scheduling=True)
+            if n is not None:
+                d=base+dt.timedelta(days=n)
+                c['delivery_date']=str(d) if d in dates(base) else None
+            warning=local(c,['That day is unavailable. ','यह दिन उपलब्ध नहीं है। ','அந்த நாள் கிடைக்கவில்லை. ','Us din delivery nahi hai. ']) if n is not None and not c.get('delivery_date') else ''
+            return warning+local(c,['The time and slot conflict. Choose morning, afternoon or evening.','समय मेल नहीं खाता। सुबह, दोपहर या शाम चुनें।','நேரம் பொருந்தவில்லை. காலை, மதியம் அல்லது மாலை?','Time match nahi hua. Subah, dopahar ya shaam?'])
+        slot=implied
+    if slot: c.pop('time_conflict',None)
+    if slot is None and n is None and not (c.get('slot') or c.get('delivery_date') or c.get('scheduling') or re.search(RETRY,t)):
+        return None
+    if previous.get('action')=='reattempt' and (slot or n is not None):
+        c.update(delivery_date=previous['date'],slot=previous['slot'])
+    c['scheduling']=True
+    if slot: c['slot']=slot
+    slot=c.get('slot')
+    valid=dates(base)
+    date=base+dt.timedelta(days=n) if n is not None else dt.date.fromisoformat(c['delivery_date']) if c.get('delivery_date') else None
+    if date not in valid:
+        c.pop('delivery_date',None)
+        prefix=local(c,['That date is unavailable. ','यह दिन उपलब्ध नहीं है। ','அந்த நாள் கிடைக்கவில்லை. ','Us din delivery nahi hai. ']) if date else ''
+        question=local(c,['Which day works for you?','कौन सा दिन ठीक है?','எந்த நாள் வசதி?','Kaunsa din theek hai?'])
+        if slot: prefix+=slot_label(c,slot).capitalize()+' · '
+        return prefix+question+' '+', '.join(date_label(c,d) for d in valid)
+    if not slot:
+        c['delivery_date']=str(date)
+        return date_label(c,date)+' · '+local(c,['Morning, afternoon or evening?','सुबह, दोपहर या शाम?','காலை, மதியம் அல்லது மாலை?','Subah, dopahar ya shaam?'])
+    c.update(scheduling=False,slot=None,proposal=dict(action='reattempt',date=str(date),slot=slot))
+    c.pop('delivery_date',None)
+    return f"{date} · {slot_label(c,slot)} · "+say(c,'confirm')
+
+RETRY=r're[ -]?(?:attempt|deliver|schedule)|try again|deliver again|another attempt|dobara|phir se|दोबारा|फिर से|மீண்டும்'
+
 def turn(c,msg,day=None):
     reply=interpret(c,msg,day)
     proposal=c.get('proposal',{}).get('action')
@@ -57,6 +131,11 @@ def turn(c,msg,day=None):
     if c['status'] in ('open','queued') and allowed is not None and proposal and proposal not in allowed:
         c.update(status='human',proposal={},action='review')
         return say(c,'review')
+    if reply and c['status']=='open':
+        if c.get('last_prompt')==reply and not proposal:
+            c.update(status='human',action='review',proposal={})
+            return say(c,'review')
+        c['last_prompt']=reply
     return reply
 
 def interpret(c,msg,day=None):
@@ -71,8 +150,17 @@ def interpret(c,msg,day=None):
     elif has(r'\b(haan|nahi|kal|parso|aaj|ghar|karo|bhej|galat|chahiye|hai|kya|tha)\b'): c['language']='hinglish'
     elif has(r'\b(please|tomorrow|address is|return|want|online instead)\b'): c['language']='en'
     p=c.pop('proposal',{})
-    if p.get('action')=='reattempt' and re.fullmatch(r'(morning|afternoon|evening|subah|shaam|सुबह|शाम|காலை|மாலை)( please)?',t):
-        c['offset']=(dt.date.fromisoformat(p['date'])-(day or today())).days
+    if c.pop('offered_retry',False) and t in ('yes','yes please','ok','haan','हाँ','ஆம்'):
+        t='reattempt'
+    if re.search(RETRY,t):
+        c.pop('partial',None)
+        c.pop('draft',None)
+    if p and t in ('change','no','nope','नहीं','nahi','இல்லை'):
+        if p['action']=='address_update': return say(c,'addr')
+        return schedule(c,'reattempt',day or today(),{})
+    if re.search(r'\b(human|speak to an agent|talk to support)\b',t):
+        c.update(status='human',action='review')
+        return say(c,'review')
     if p and re.fullmatch(r'(yes(,? (correct|please|confirm|that.s right))?|sure|correct|confirmed|confirm|okay|ok|han|ha|जी हाँ|हां|சரி|ஆம் சரி|haan( sahi hai)?|हाँ(,? सही है)?|ஆம்(,? சரி)?)[.!।]*',t):
         if p['action']=='reattempt' and p['date']<str(day or today()): return say(c,'slot')
         c.update(status='queued',action=p['action'],proposal=p)
@@ -113,27 +201,8 @@ def interpret(c,msg,day=None):
         c['proposal']=p
         return ', '.join(list(p.values())[1:])+' · '+say(c,'confirm')
     else:
-        offset=next((n for n,r in enumerate(['today|aaj|आज|இன்று','tomorrow|kal|कल|நாளை','day after tomorrow|parso|परसों|நாளை மறுநாள்|நாளைமறுநாள்|மறுநாள்','in 3 days|in three days']) if has(r)),c.get('offset'))
-        if has('day after tomorrow|மறுநாள்'): offset=2
-        slot=next((k for k,r in [('morning','morning|subah|सुबह|காலை'),('afternoon','afternoon|dopahar|dopehar|दोपहर|மதியம்'),('evening','evening|shaam|sham|शाम|மாலை')] if has(r)),c.get('slot'))
-        weekday=has(r'\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b')
-        if weekday:
-            target=['monday','tuesday','wednesday','thursday','friday','saturday','sunday'].index(weekday[0])
-            offset=(target-(day or today()).weekday())%7
-        iso=has(r'\b\d{4}-\d\d-\d\d\b')
-        if iso:
-            try: offset=(dt.date.fromisoformat(iso[0])-(day or today())).days
-            except ValueError: return say(c,'slot')
-        if offset is not None or slot:
-            c.update(offset=offset,slot=slot)
-            if offset is None or not slot: return say(c,'slot')
-            c.update(offset=None,slot=None)
-            if not 0<=offset<=3: return say(c,'slot')
-            date=(day or today())+dt.timedelta(days=offset)
-            if date.weekday()==6: return say(c,'slot')
-            c['proposal']=dict(action='reattempt',date=str(date),slot=slot)
-            label={'hi':['सुबह','दोपहर','शाम'],'ta':['காலை','மதியம்','மாலை'],'hinglish':['subah','dopahar','shaam']}.get(c.get('language'),['morning','afternoon','evening'])[['morning','afternoon','evening'].index(slot)]
-            return f"{date} · {label} · "+say(c,'confirm')
+        answer=schedule(c,t,day or today(),p)
+        if answer: return answer
         model=local_intent(t)
     if model in ('return','pay'):
         key='rto' if model=='return' else 'prepaid'
@@ -142,4 +211,5 @@ def interpret(c,msg,day=None):
     key={'abuse':'close_politely','promise':'no_promise'}.get(model,'redirect')
     c['action']=key
     if model=='abuse': c['status']='closed'
-    return say(c,key)+('' if model=='abuse' else ' '+say(c,'slot'))
+    else: c['offered_retry']=True
+    return say(c,key)+('' if model=='abuse' else ' '+local(c,['Can I arrange another attempt?','फिर से डिलीवरी करें?','மீண்டும் அனுப்பலாமா?','Dobara delivery karein?']))

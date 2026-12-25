@@ -1,11 +1,11 @@
-<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Dellivery · Rescue desk</title>
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><link rel=icon href=data:,><title>Dellivery · Rescue desk</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f2f4f6;color:#192635;font:14px system-ui}header,nav,.row,form{display:flex;align-items:center;gap:12px}header{background:#142532;color:white;padding:18px 4%}strong{font-size:21px;letter-spacing:-1px}strong i{color:#65dfb6}main{max-width:1450px;margin:auto;padding:22px 4%}h1{font-size:26px;margin:0 0 16px}small{color:#677787;font-size:12px}header small{margin-left:auto;color:#93ebcc}nav{display:grid;grid-template-columns:repeat(4,1fr);margin-bottom:18px}article,section,aside{background:white;border:1px solid #dbe2e6;border-radius:13px;overflow:hidden}article{padding:15px 20px}article b{display:block;font-size:26px;margin-top:5px}section{display:grid;grid-template-columns:34% 66%;height:64vh;min-height:480px}aside{border:0;border-radius:0;overflow:auto;border-right:1px solid #ddd}input,button,select{font:inherit;padding:10px;border-radius:8px;border:1px solid #d3dce0;background:white;min-width:0;color:inherit}button{cursor:pointer}button:hover,.active{background:#e3f6ef}.row,form{padding:14px;flex-wrap:wrap}input{flex:1}#list button{display:block;width:100%;text-align:left;border:0;border-radius:0;border-bottom:1px solid #eee;padding:15px;line-height:1.8}em{float:right;font-style:normal;color:#087259;font-size:12px}#room{display:flex;flex-direction:column;min-height:0}#chat{flex:1;overflow:auto;background:#edf3f2;padding:20px}p{background:white;padding:12px 15px;width:fit-content;max-width:85%;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:4px 14px 14px;line-height:1.55;margin:0 0 14px}.Customer{background:#c7f2df;margin-left:auto}.System{margin:auto auto 10px;color:#526474;background:none;font-size:12px}#send{background:#09765e;color:white;border:0}#info{flex:1}footer{margin:12px 0;color:#627382;font-size:12px}@media(max-width:800px){section{display:block;height:auto}aside{height:250px}#room{height:600px}nav{grid-template-columns:1fr 1fr}article{padding:10px}}
 </style>
 <header><strong>Dellivery<i>.</i></strong> / &nbsp; Operations <small id=env></small></header>
 <main><h1>Rescue desk</h1><nav id=metrics></nav>
 <section><aside><div class=row><input id=q placeholder="AWB, brand, reason, language"><select id=filter><option value="">All cases</option><option>open</option><option>human</option><option>queued</option><option>done</option><option>blocked</option><option>closed</option></select></div><div id=list></div></aside>
-<div id=room><div class=row><div id=info>Loading shipments…</div><button id=take hidden>Take over</button></div><div id=chat></div>
+<div id=room><div class=row><div id=info>Loading shipments…</div><button id=take hidden>Take over</button></div><div id=chat></div><div id=choices style="display:flex;gap:6px;flex-wrap:wrap;padding:0 12px;background:#edf3f2"></div>
 <form id=form><select id=mode><option value=customer>Customer</option><option value=ops>Desk</option></select><input id=msg placeholder="Try “tomorrow evening”" maxlength=1500><select id=template hidden><option value=slot>Ask for time</option><option value=addr>Ask for address</option><option value=prepaid>Offer payment link</option><option value=rto>Confirm return</option></select><button id=send>Send</button></form></div></section>
 <footer id=note></footer></main>
 <script>
@@ -21,6 +21,10 @@ if(id!==i){$('msg').value='';$('mode').value='customer';swap()}
 id=i;render()
 let c=await api('/cases/'+encodeURIComponent(i));if(i!==id)return
 current=c
+$('choices').replaceChildren(...(c.choices||[]).map(([label,value])=>{
+let b=document.createElement('button');b.textContent=label;b.style.cssText='color:#08664e;margin:6px 0;font-weight:600'
+b.onclick=()=>{if(id===i){$('msg').value=value;post('customer')}};return b
+}))
 $('info').innerHTML='<b>'+esc(c.brand)+' · '+esc(i.replace(/^eval_[a-f0-9]+_/,''))+'</b><br><small>'+esc([i.startsWith("eval_")?"Evaluator":"Desk",c.city,c.language,c.status,c.action,c.sync,c.operation].filter(Boolean).join(' · '))+'</small>'
 $('take').hidden=!['open','human'].includes(c.status)
 $('take').textContent=c.status=='human'?'Resume bot':'Take over'
