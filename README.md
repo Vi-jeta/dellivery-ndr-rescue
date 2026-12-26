@@ -1,122 +1,117 @@
-# Dellivery | Rescue desk
+# Dellivery NDR Rescue
 
-A single-process pilot for failed COD deliveries. The browser combines a desk inbox with a customer simulator. Messages stay in the app. An opt-in automated voice call runs in a separate customer browser. There is no WhatsApp provider or phone-network connection.
+[Open reviewer demo](https://dellivery-ndr-rescue-3foo.onrender.com/) · [Health](https://dellivery-ndr-rescue-3foo.onrender.com/health) · [API schemas](https://dellivery-ndr-rescue-3foo.onrender.com/docs) · [Discovery](docs/discovery.md) · [Architecture](ARCHITECTURE.md) · [Walkthrough](docs/walkthrough.md) · [Test evidence](docs/live-grader-audit.md)
 
-## Reviewer access and feature status
+A failed cash-on-delivery attempt starts a conversation. The customer can arrange another delivery, correct an address, request a payment link or confirm a return. The desk sees the history and can take over. The backend checks consent and carrier constraints before sending an update.
 
-[Open the live demo](https://dellivery-ndr-rescue-3foo.onrender.com/) · [Health](https://dellivery-ndr-rescue-3foo.onrender.com/health) · [API](https://dellivery-ndr-rescue-3foo.onrender.com/docs) · [Architecture](ARCHITECTURE.md) · [Discovery and incident walkthrough](docs/discovery.md)
+## Choose the right entry point
 
-**Test login** — No sign-in required at /. Each tab gets a temporary synthetic queue with the same agent, takeover, history and metrics. Use New demo to reset. Keep personal data out. /desk requires HTTP Basic with any username and the private DESK_PASSWORD. There is no shared admin password. Both evaluator routes work without desk credentials. Use the site origin as the grader base URL.
+| Entry | Access | What happens |
+|---|---|---|
+| [Reviewer demo](https://dellivery-ndr-rescue-3foo.onrender.com/) | No login, works in a private window | 12 synthetic cases in a temporary session. The real conversation engine runs with simulated writes. **New demo** resets your queue. |
+| [Operator desk](https://dellivery-ndr-rescue-3foo.onrender.com/desk) | HTTP Basic, any username and the private DESK_PASSWORD | Protected case timelines, filters, customer simulation and approved agent replies. No admin password is published. |
+| Grader API | No desk login. Supply an isolated sandbox key and AWB | Uses the actual Dellivery sandbox. Waits for processing before returning replies. |
 
-| Area | Status |
-|---|---|
-| Discovery | Scope, targets, risks, first-week plan and wrong-slot role play in docs/discovery.md |
-| TMS | On-demand sandbox lookup and write-back for grading. Scheduled polling requires TMS_KEY. |
-| Chat | English, Hinglish, Hindi and Tamil. One reminder, escalation, explicit confirmation and STOP. |
-| Desk | Filter, timeline, approved human templates, takeover, contact and recovery metrics. |
-| Brand policy | Sample greetings by tone, languages and action allowlists in brands.json. Mint Leaf excludes prepaid. |
-| Bonus | Native Hindi and Tamil script. Live PIN serviceability before address write. Opt-in outbound browser IVR, four offline speech prompts and pilot city checks. No telephone dialing. |
-| Limits | Free instance may sleep and lose local state. Cold starts can take a minute or more. No guaranteed production SLA. |
+**Submission base URL** — https://dellivery-ndr-rescue-3foo.onrender.com
 
-### Quick demonstration
+The free service may need a minute or more to wake up. Check /health for status ok, eval_enabled true and model_ready true. Never enter personal information or credentials in the public demo.
 
-1. Type “no can you please reattempt the delivery”, then “morning please”. Pick a valid day. Confirm and inspect the simulated timeline.
-2. Open another case. Try “कल शाम” or “நாளை காலை”. Choose an alternative if tomorrow is Sunday. For an address demo use “Flat 12, Park Road, near Library, 999999”, confirm, then correct the PIN.
-3. Select Take over, switch to Desk and send an approved prompt. Resume the bot or test STOP. The browser demo uses the same local policy as the grader but writes only to its own simulation.
+## Five-minute walkthrough
 
-## Start on Windows
-Extract the zip, open PowerShell in the directory containing app.py and run
+1. **Conversation memory** — Select DEMO000011. Send “hello” twice, then “morning please”. Pick an offered date, confirm, and check the simulated timeline and metrics. No Sunday should appear.
+2. **Address** — In DEMO000009 send “Flat 12, Park Road, near Library, 560038”. The case is in Delhi. Send “110016” then “yes”. The agent keeps the street and landmark.
+3. **Multilingual AI** — On fresh open cases try “kal shaam”, “परसों दोपहर”, “நாளை மறுநாள் மாலை” or “Can I settle the bill by card?”. The last example uses Qwen if ready. Try a different day if the date is unavailable. Mint Leaf excludes prepaid by design.
+4. **Takeover and safety** — Choose Take over, select Desk and send an approved prompt. Switch to Customer and send STOP. The case becomes blocked. No further outreach is allowed for that contact in the current store.
+5. **Voice** — Choose a fresh unanswered case, select Voice link, open the customer page and allow one browser call. Keep it open without replying. Expect one reminder and then ringing after about ten seconds total in demo mode. Answer and press 1 to continue scheduling in chat, 2 for the desk or 3 to end. Return to the desk to see the events.
 
-    python -m venv .venv
-    .\.venv\Scripts\python -m pip install -r requirements.txt
-    .\.venv\Scripts\python -m uvicorn app:app --host 127.0.0.1 --port 8000
+## Features and boundaries
 
-Visit http://127.0.0.1:8000 for the demo, /desk for the loaded dataset and /docs for API schemas. [Environment template](.env.example) lists settings. Export them in your shell before startup. The Python process does not automatically read .env. Python 3.11 tested. The public source includes 12 synthetic examples. The local ZIP includes 2,000 masked shipments. Place ndr_events.jsonl next to app.py to load an alternate feed before first launch. Offline mode never contacts Dellivery. SQLite persists across restarts. Use a new DB path for a fresh run. Keep one process and one replica.
+- **Integration** — Paginated 50-item feed when TMS_KEY is set. Grader requests use on-demand lookup with the supplied key. Per-key serialization spaces requests by 2.1 seconds. Throttling honors numeric Retry-After. Failed writes use bounded backoff. A stable operation ID is stored with the job and sent as Idempotency-Key. An uncertain booking triggers a timeline lookup before retry.
+- **Scheduling** — Today through day three in IST, excluding Sundays. Morning, afternoon or evening. The customer can revise a proposal before confirmation.
+- **Address** — Requires house or flat number, street, landmark and six-digit PIN. The ten pilot cities have routing-prefix checks before confirmation and again before writing. Live writes additionally require carrier serviceability. Unknown cities need manual review. This is limited pilot coverage, not a nationwide street-level lookup.
+- **Consent** — Explicit confirmation for scheduling, address, prepaid and RTO. The carrier sends the payment link. STOP immediately suppresses chat and queues opt-out. Abuse ends the chat politely. No refund, discount or free-delivery commitments.
+- **Silence and voice** — One reminder after 30 minutes, then escalation after another 30. With prior consent an unanswered non-grader case rings once before handoff. Four offline eSpeak NG prompts. No microphone, phone-network dialing or paid voice service. Browser availability, audio settings, tab suspension and host sleep affect delivery.
+- **Operations** — Five-second refresh, search, status filters, case timeline, takeover and resume. Brand greetings, action allowlists and languages are in [brands.json](brands.json).
+- **Metrics** — Contacted counts cases with outbound chat. Resolved counts completed requests including returns. Recovery percentage divides completed non-return requests by contacted cases. Median time runs from ingestion to completed write. Estimated message cost uses ₹0.15 per outbound entry by default. Potential savings assume ₹175 per avoided return. These are estimates. Actual delivery, RTO and incremental savings require courier outcome data.
 
-## Three-minute walkthrough
-1. Select an open shipment. Send “tomorrow evening” or “kal shaam”. If tomorrow is Sunday choose another day within three days. Read the proposed date and send “yes”. Watch the queued request become simulated.
-2. On a new shipment send “House 14, Green Park, near SBI ATM, 11001” then “110016” and “yes”. In offline mode 999999 models a rejected PIN. Live mode checks serviceability before writing.
-3. Try “UPI link bhej do” or “I never ordered this”. Confirm only after reviewing the proposal. TMS handles payment links.
-4. Take over another chat. Select Desk to send an approved template. Resume the bot to process future customer replies. Send STOP even during takeover. The phone is suppressed locally before remote sync.
-5. Unanswered chats receive one reminder after 30 minutes and transfer to a human after another 30. Answered chats stay with the assistant through idle periods. Repeating a message never triggers takeover. These intervals are pilot assumptions. The first message is created at ingestion. A backlog cannot meet the original 30-minute target retroactively.
+## Grader contract
 
-## Sandbox
-The supplied v1.1 pack documents https://d2fx6o52qv8n2b.cloudfront.net/ . Create an isolated tenant once if needed. Keep its key private.
+Enable ENABLE_EVAL=1 on the grading service. The deployed service already has this enabled. Send JSON to the base URL. Replace placeholders with synthetic credentials supplied by the sandbox.
 
-    $tenant = Invoke-RestMethod -Method Post -Uri https://d2fx6o52qv8n2b.cloudfront.net/v1/sandbox/tenants -ContentType application/json -Body '{"name":"My pilot"}'
-    $env:TMS_KEY = $tenant.api_key
-    $env:DESK_PASSWORD = Read-Host "Desk password"
-    .\.venv\Scripts\python -m uvicorn app:app
+~~~http
+POST /api/eval/conversations
+Content-Type: application/json
 
-Use any username with that password. The key switches to sandbox.db and enables actual sandbox writes. Never reuse a DB across tenants or modes. Feed polling scans open pages of 50, repeats after 60 seconds and deduplicates by AWB. This assumes a single active case per shipment. Later NDRs for a previously imported AWB require lifecycle support before production. A single worker spaces requests 2.1 seconds apart, honors numeric Retry-After and backs off on failures. Do not share the key with competing workers.
+{"awb":"YOUR_AWB","tms_api_key":"YOUR_SANDBOX_KEY"}
+~~~
 
-Chat state and the outbound job commit together. A unique client message id suppresses repeats. Each job retains the same Idempotency-Key across failures and restarts. The reattempt note carries that key. On uncertain retry the worker checks shipment history first. Matching bookings resolve without a POST, conflicting bookings enter review. Other writes rely on sandbox deduplication. After five unsuccessful attempts inspect the timeline manually. Do not generate a fresh booking to bypass review. STOP suppresses future chat locally even if the opt-out call fails. A request already in flight may finish. The client brief takes precedence over the sample annotation suggesting a final STOP acknowledgement.
+Response shape
 
-## Language and privacy
-English, Hindi, Hinglish and Tamil use localized replies. The Docker service starts a real Qwen3-0.6B model with llama.cpp on loopback. Explicit scheduling, STOP, confirmation, safety and address processing run in code. Ambiguous messages use grammar-constrained model inference. The model classifies intent and can compose a clarification from approved multilingual sentence fragments. Greetings, tracking questions and interruptions preserve context without waiting for inference. It never receives the TMS key, case record or history. Numeric, contact-like and likely address inputs bypass inference. Known customer name and city tokens are removed. Free text can still contain names. Model inference stays inside the container with request logging disabled. Protect the desk database and limit access to its transcripts.
+~~~json
+{"conversation_id":"opaque-id","messages":[{"text":"opening message"}]}
+~~~
 
-On Windows run llama-server with a Qwen3 GGUF file on 127.0.0.1 port 18181 using --reasoning off --log-disable -np 1 -c 1024. Set LOCAL_MODEL=Qwen3-0.6B in the FastAPI process and run python check_model.py for the eight real inference checks. Without LOCAL_MODEL the app uses rules only. The 300-case report is a separate rules regression. Both suites informed development and neither measures hidden-test accuracy.
+Use the returned conversation_id in place of {id}.
 
-### Render pilot
+~~~http
+POST /api/eval/conversations/{id}/messages
+Content-Type: application/json
 
-[Deploy the blueprint](https://render.com/deploy?repo=https://github.com/Vi-jeta/dellivery-ndr-rescue). Use a single instance. render.yaml enables ENABLE_EVAL, generates DESK_PASSWORD and loads synthetic examples. Open the service Environment page to retrieve the desk password. Use any username. Check /health for eval_enabled and model_ready. Grader requests need no desk password. Do not send real customer data. Free instance storage is ephemeral and in-memory grader credentials do not survive restarts. Repeat the start request if sessions expire. For persistent storage mount /data on a paid service and confirm billing first.
+{"text":"Can I settle the bill by card?"}
+~~~
 
-The Linux runtime and model are checksum-pinned in Dockerfile. See [llama.cpp](https://github.com/ggml-org/llama.cpp) and [Qwen3 GGUF](https://huggingface.co/unsloth/Qwen3-0.6B-GGUF). Check RAM and cold-start behavior before assessment.
+Response shape
 
-## Evaluation
-    python -m pytest -q
-    python -X utf8 evaluate.py sample_conversations.jsonl
+~~~json
+{"messages":[{"text":"Switch COD to a payment link?"}]}
+~~~
 
-For public clones, download sample_conversations.jsonl from the [official pilot pack](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797841775583-dellivery_pack_v1.1.zip) and extract it first.
+Send a separate confirmation only when the proposal matches the intended action. STOP returns an empty messages array. Inspect the sandbox shipment timeline independently. A repeated confirmation must not create another booking. The sandbox documents tenant creation, test NDRs and shipment lookup at [its API root](https://d2fx6o52qv8n2b.cloudfront.net/). Keep STOP tests in a separate tenant because synthetic shipments can share a phone.
 
-report.txt covers all 300 supplied examples, including action, day offset, slot, address fields and malformed PIN prompts. The fixed Monday isolates relative dates from Sunday restrictions. These examples informed the rules. This is an in-sample regression, excluding prose expected_behaviour annotations, live writes and linguistic quality. Empty turns default to no_reply. Separate tests exercise the scheduler and lost-response path.
+## Run locally
 
-### Official grader mode
+Python 3.11 or 3.13. From the repository root in Windows PowerShell run
 
-Set ENABLE_EVAL=1, DEMO_FEED=0 and a strong DESK_PASSWORD before startup. Leave TMS_KEY unset on a dedicated grading instance. These two routes bypass desk authentication only when enabled. Run behind HTTPS with one persistent process. Disable the flag after grading. Use synthetic sandbox credentials only.
+~~~powershell
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt
+.\.venv\Scripts\python -m uvicorn app:app --host 127.0.0.1 --port 8000
+~~~
 
-    POST /api/eval/conversations
-    {"awb":"YOUR_AWB","tms_api_key":"YOUR_SANDBOX_KEY"}
+Open http://127.0.0.1:8000/ for the reviewer queue or /desk for the local feed. Native Python defaults to rules only. For full inference and audio, use Docker on Linux x86-64 or Docker Desktop with Linux containers.
 
-    POST /api/eval/conversations/{id}/messages
-    {"text":"tomorrow evening"}
+~~~powershell
+Copy-Item .env.example .env
+# Set a private DESK_PASSWORD in .env before startup.
+docker compose up --build -d
+~~~
 
-Use the returned conversation_id for {id}. Confirm with yes. Both responses include messages as a list of text objects. The second waits for write completion and reconciliation. STOP returns no outbound text. Evaluator keys remain in memory. Repeat the start request after restart to reattach credentials and resume outstanding work. The dashboard shows evaluation cases to trusted operators. Do not log HTTP request bodies or access URLs. Restrict external access to the grader window.
+Compose reads .env. Native Python reads exported environment variables. The Docker image bundles the pinned Qwen model, llama.cpp and four generated voice prompts. On native installs with eSpeak NG on PATH run python voice_prompts.py. Run llama-server with Qwen3-0.6B GGUF on loopback port 18181, --reasoning off --log-disable -np 1 -c 1024, then set LOCAL_MODEL=Qwen3-0.6B before starting Python.
 
-See [discovery and walkthrough](docs/discovery.md). The authenticated desk includes a customer simulator and a template-based takeover mode. Evaluator customers send messages through the grader endpoints.
+See [.env.example](.env.example). Set DEMO_FEED=1 for synthetic operator data or provide FEED pointing to the pilot JSONL. Set TMS_KEY only for active polling in your own isolated tenant. Use a separate DB and volume for every mode and tenant. Keep TMS_KEY unset for a dedicated grader service. Never expose an unprotected local operator desk publicly.
 
-## Hosting and measurement
-    docker build -t rescue .
-    docker run --rm -p 127.0.0.1:8000:8000 -e DESK_PASSWORD -v rescue-demo:/data rescue
+## Verification
 
-Set DESK_PASSWORD in the shell first. Use a separate volume for sandbox. For a hosted pilot use a private Docker service, persistent /data, HTTPS, a strong password and one replica. Keep DB files private. Add role-based access, retention, encrypted storage, provider authentication and monitoring before handling real customers. The simulator shares operator privileges and must never be linked directly to customers.
+~~~powershell
+.\.venv\Scripts\python -m pytest -q
+.\.venv\Scripts\python smoke_demo.py
+.\.venv\Scripts\python -X utf8 evaluate.py sample_conversations.jsonl
+.\.venv\Scripts\python -X utf8 check_model.py
+~~~
 
-Contacted counts first outreach. Resolved counts completed requests including returns. Rescued % divides completed non-return requests by contacted shipments. Median resolution runs from local ingestion to completed write. The UI refreshes every five seconds. Recovery requests count successful or simulated non-return writes. ₹175 is the midpoint of ₹150–200 freight. MESSAGE_INR defaults to an illustrative ₹0.15 per outbound message. Potential savings assume every recovery avoids a return. Neither actual savings nor delivery success is established. To evaluate the four-week pilot, join final courier outcomes to compare RTO against 31% baseline and <24% target, reattempt delivery above 70%, median resolution under two hours and actual all-in cost per rescued shipment against ₹10.
+- Pytest runs offline. The reviewer smoke test targets the public simulation by default. Pass --origin http://127.0.0.1:8000 to use a local instance. It never submits a TMS key.
+- For the third command extract sample_conversations.jsonl from the [pilot pack](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797841775583-dellivery_pack_v1.1.zip). The public repository excludes pilot records. [Results](report.txt) score actions and structured fields on a fixed Monday. Empty conversations default to no_reply. Separate tests check reminder behavior.
+- The last command requires a running local llama-server. The eight cases informed prompt development. See [live checks](docs/live-grader-audit.md) for independent TMS verification and limitations.
 
-### Docker Compose and verification
+## Deployment and privacy
 
-Set DESK_PASSWORD and run `docker compose up --build -d`. The default binds to localhost and starts empty. For grading set ENABLE_EVAL=1 before startup. For a synthetic demonstration use DEMO_FEED=1 on a separate volume. For continuous polling supply TMS_KEY on a separate installation. GET /health reports process availability. Use HTTPS at the reverse proxy and disable request logging. Install the optional local classifier separately if required. The default rules work without a model.
-
-Tests include multilingual sample replay (separate command), split address collection, slot correction, negation, serviceability rejection, STOP, one reminder, takeover suppression, duplicate confirmation and simulated response loss. Sandbox smoke tests observed REATTEMPT_SCHEDULED once after two confirmations, ADDRESS_UPDATED, PAYMENT_LINK_SENT, RTO_CONFIRMED and CUSTOMER_OPTED_OUT on synthetic shipments. An initial address trial with 110001 did not update the timeline. A separate trial with 560038 succeeded. The serviceability endpoint is authoritative for coverage. The app validates pilot city routing prefixes and retains the original city. Route cross-city changes to an operator.
-
-
+[Render configuration](render.yaml) uses one free instance and a generated desk password. Docker warms inference before accepting traffic. The service can sleep and its SQLite filesystem is ephemeral. Grader credentials remain in process memory. Restarting may require a fresh conversation start and may lose timers, opt-outs or cases. Keep this pilot on synthetic data. Before production, add durable state, remote consent reconciliation, independent tenant isolation, retention controls and worker concurrency. One active case per AWB is assumed.
 
 ## AI usage log
 
-| Stage | AI assistance | Validation |
+| Work | AI contribution | Checks and limits |
 |---|---|---|
-| Discovery and design | OpenAI Codex read the pilot brief and transcript, mapped constraints and drafted the discovery note and architecture. | Checked the feed, PIN shape and timeline against sandbox responses. |
-| Implementation | Codex generated and revised FastAPI, SQLite jobs, browser UI, Docker configuration and tests. | Pytest, sample replay, syntax checks and Render smoke tests. |
-| Model selection | Qwen3-0.6B via llama.cpp classifies ambiguous intent and composes constrained clarification replies locally. Codex tuned the prompt using eight multilingual examples. | Initial 2/8 improved to 8/8 on those development examples. No held-out accuracy claim. |
-| Evaluation and limits | Codex used the supplied examples to refine rules. The model never receives tools or write credentials. | 300/300 is in-sample and excludes hidden cases, prose quality and final delivery. See report.txt. |
-
-
-## Free outbound browser voice
-
-Select an unanswered case at /, click **Voice link** and open the customer screen. Choose **Allow one browser call**. Keep that tab open. In the synthetic demo the scheduler sends one reminder after five seconds and rings about five seconds later. Answer to hear the recorded instructions. Press 1 to arrange another delivery in chat, 2 to request the desk or 3 to end. Option 1 never books a shipment. Return to the chat to pick and confirm a slot. A chat reply, STOP or takeover stops ringing. A missed call routes to the desk. Use a fresh case to repeat.
-
-The operator route /desk uses a 30-minute reminder and another 30 minutes before calling. A private two-hour invitation must be opened and accepted in the customer browser. Only trusted recipients should receive the URL. No calls to phone numbers, paid APIs, microphone or background push. Browser autoplay, connectivity, device muting, free-host sleep and tab suspension can affect ringing. Evaluator cases never generate calls. The Docker build synthesizes generic prompts with eSpeak NG. For native development install eSpeak NG and run python voice_prompts.py before starting the app.
-
-## City checks
-
-coverage_area.py maps the ten pilot cities to the three-digit routing prefixes in the supplied feed. Bangalore, Bombay, New Delhi and Madras aliases are supported. The policy checks the original city before confirmation and rechecks the proposed city and PIN before writing. Unsupported cities go to manual review. A mismatch retains the street and landmark for correction. The operator or grader TMS flow additionally checks serviceability. Public simulation performs local validation only. A prefix match is not proof of street-level coverage or a nationwide postal directory.
+| Discovery and design | OpenAI Codex analyzed the brief, transcript and sandbox behavior and drafted the design and walkthrough. | Reviewed constraints against the supplied pack and sandbox responses. |
+| Engineering | Codex developed and revised the Python API, browser UI, scheduler, tests and deployment. | Automated tests, real Render sessions, isolated TMS timelines and failure injection. |
+| Runtime | Local [Qwen3-0.6B](https://huggingface.co/unsloth/Qwen3-0.6B-GGUF) via [llama.cpp](https://github.com/ggml-org/llama.cpp) classifies ambiguous messages and composes constrained clarifications. Deterministic rules handle common cases. | No direct tool or shipment authority. Known identifiers are removed and numeric or address-like inputs bypass inference. Free text can still contain personal data. |
+| Evaluation | Codex used the 300 supplied cases and eight multilingual development examples to improve parsing and prompts. | These regression results do not measure hidden-test accuracy. The model can misclassify unfamiliar wording. |
