@@ -63,7 +63,9 @@ def tick(now):
     with lock,active.get():
         for body, in active.get().execute("""select body from cases where json_extract(body,'$.status')='open' and json_extract(body,'$.due')<=?""",(now,)).fetchall():
             c=json.loads(body)
-            if c.get('reminded') or c.get('answered'):
+            if c.get('answered'):
+                c['due']=None
+            elif c.get('reminded'):
                 c['status']='human'
                 log(c,'System','Transferred to desk after inactivity')
             else:

@@ -1,4 +1,4 @@
-"""Loopback-only Qwen classifier. No model-generated text or commands are executed."""
+"""Loopback-only Qwen classifier. Constrained intent and clarification generation. No tools."""
 import os
 import re
 import httpx
@@ -60,3 +60,24 @@ def classify(text,language='en',*,timeout=35):
         return result if result in LABELS else ''
     except (httpx.HTTPError,ValueError,TypeError,KeyError,AttributeError):
         return ''
+
+def compose(text,openings,questions):
+    """Generate a clarification from safe sentence fragments. No free-form claims."""
+    import json
+    if not os.getenv('LOCAL_MODEL'): return ''
+    def options(values):
+        return '('+' | '.join(json.dumps(v,ensure_ascii=False) for v in values)+')'
+    grammar='root ::= '+options(openings)+' " " '+options(questions)
+    cleaned=re.sub(r'[<>|{}]',' ',text)
+    prompt=(f'<|im_start|>system\n{TASK}<|im_end|>\n<|im_start|>user\n'
+            f'Customer: {cleaned}\nReply warmly and ask what help they need with delivery.<|im_end|>\n'
+            '<|im_start|>assistant\n<think>\n\n</think>\n\n')
+    try:
+        r=httpx.post(ROOT+'/completion',json=dict(prompt=prompt,grammar=grammar,temperature=.35,
+            n_predict=90,cache_prompt=True),timeout=12,trust_env=False)
+        r.raise_for_status()
+        candidate=r.json()['content'].strip()
+        if candidate in {a+' '+b for a in openings for b in questions}: return candidate
+    except (httpx.HTTPError,ValueError,TypeError,KeyError,AttributeError):
+        pass
+    return ''

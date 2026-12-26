@@ -37,7 +37,7 @@ $('take').hidden=!['open','human'].includes(c.status)
 $('take').textContent=c.status=='human'?'Resume bot':'Take over'
 $('mode').options[1].disabled=c.status!='human'
 $('send').disabled=c.status=='blocked'
-let html=c.chat.map(([role,t,ts])=>'<p class="'+role+'"><small>'+role+' · '+new Date(ts*1000).toLocaleTimeString()+'</small><br>'+esc(t)+'</p>').join('')
+let html=c.chat.filter(([role,t])=>!demo||role!=='System'||!(/^(Qwen ·|Clarification requested)/.test(t))).map(([role,t,ts])=>'<p class="'+role+'"><small>'+role+' · '+new Date(ts*1000).toLocaleTimeString()+'</small><br>'+esc(t)+'</p>').join('')
 if($('chat').innerHTML!==html){$('chat').innerHTML=html;$('chat').scrollTop=1e7}
 }
 async function refresh(){

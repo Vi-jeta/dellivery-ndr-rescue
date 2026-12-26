@@ -172,11 +172,11 @@ def test_split_languages():
         for t in [first,second]: turn(c,t,dt.date(2026,12,21))
         assert c['proposal']==dict(action='reattempt',date='2026-12-22',slot='morning')
 
-def test_loop_handoff():
+def test_repetition_keeps_agent_available():
     c=dict(status='open')
     a=turn(c,'please reattempt')
     b=turn(c,'please reattempt')
-    assert a!=b and c['status']=='human'
+    assert a!=b and c['status']=='open'
 
 def test_model_cannot_confirm(monkeypatch):
     import llm
@@ -242,3 +242,38 @@ def test_named_customer_mask(monkeypatch):
     monkeypatch.setattr(agent,'local_intent',lambda text,lang:captured.append(text))
     turn(dict(status='open',customer={'name':'Test Person'},city='Delhi'),'Test Person in Delhi here')
     assert captured and all(word not in captured[0] for word in ('test','person','delhi'))
+
+def test_multilingual_greetings():
+    for hello,lang in [('hello','en'),('namaste ji','hinglish'),('नमस्ते','hi'),('வணக்கம்','ta')]:
+        c=dict(status='open',proposal={'action':'rto'})
+        replies=[turn(c,hello) for _ in range(3)]
+        assert c['language']==lang and len(set(replies))==3
+        assert c['status']=='open' and not c.get('proposal')
+        turn(c,'yes')
+        assert c['status']=='open'
+
+def test_interruption_and_language_switch():
+    c=dict(status='open')
+    base=dt.date(2026,12,21)
+    for t in ['morning please','hello','आप कौन हैं','நாளை']:
+        turn(c,t,base)
+    assert c['proposal']==dict(action='reattempt',date='2026-12-22',slot='morning')
+    turn(c,'hello',base)
+    turn(c,'ஆம்',base)
+    assert c['status']=='queued'
+
+def test_no_model_handoff(monkeypatch):
+    import agent
+    for label in ('human','abuse','return','retry','pay'):
+        monkeypatch.setattr(agent,'local_intent',lambda *a:label)
+        c=dict(status='open')
+        turn(c,'I am confused')
+        assert c['status']=='open' and not c.get('proposal')
+    turn(c,'I want to speak to a person')
+    assert c['status']=='human'
+
+def test_answered_idle_stays_open():
+    i=seed()
+    send(i,'hello')
+    app.tick(time.time()+4000)
+    assert app.get(i)['status']=='open'

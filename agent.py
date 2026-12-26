@@ -1,3 +1,4 @@
+import dialogue
 import re, datetime as dt, os, httpx, json
 
 def today():
@@ -65,7 +66,7 @@ def choices(c):
     return []
 
 def schedule(c,t,base,previous):
-    slot=next((k for k,r in zip(SLOTS,[r'morning|subah|सुबह|காலை',r'afternoon|dopahar|dopehar|दोपहर|மதியம்',r'evening|shaam|sham|शाम|மாலை']) if re.search(r,t)),None)
+    slot=next((k for k,r in zip(SLOTS,[r'morning|before noon|subah|savere|सुबह|सवेरे|காலை',r'afternoon|after lunch|dopahar|dopehar|दोपहर|மதியம்',r'evening|after work|shaam|sham|शाम|மாலை']) if re.search(r,t)),None)
     offsets=['today|aaj|आज|இன்று',r'tomorrow|tmrw|\bkal\b|कल|நாளை','day after tomorrow|parso|परसों|மறுநாள்','in 3 days|in three days']
     n=next((i for i in (2,3,1,0) if re.search(offsets[i],t)),None)
     weekday=re.search(r'\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun)\b',t)
@@ -90,7 +91,7 @@ def schedule(c,t,base,previous):
             return warning+local(c,['The time and slot conflict. Choose morning, afternoon or evening.','समय मेल नहीं खाता। सुबह, दोपहर या शाम चुनें।','நேரம் பொருந்தவில்லை. காலை, மதியம் அல்லது மாலை?','Time match nahi hua. Subah, dopahar ya shaam?'])
         slot=implied
     if slot: c.pop('time_conflict',None)
-    if slot is None and n is None and not (c.get('slot') or c.get('delivery_date') or c.get('scheduling') or re.search(RETRY,t)):
+    if slot is None and n is None and not re.search(RETRY,t):
         return None
     if previous.get('action')=='reattempt' and (slot or n is not None):
         c.update(delivery_date=previous['date'],slot=previous['slot'])
@@ -112,7 +113,7 @@ def schedule(c,t,base,previous):
     c.pop('delivery_date',None)
     return f"{date} · {slot_label(c,slot)} · "+say(c,'confirm')
 
-RETRY=r're[ -]?(?:attempt|deliver|schedule)|try again|deliver again|another attempt|dobara|phir se|दोबारा|फिर से|மீண்டும்'
+RETRY=r're[ -]?(?:attempt|deliver|schedule)|try again|pop (?:round|by)|come (?:round|by) again|deliver again|another attempt|dobara|phir se|दोबारा|फिर से|மீண்டும்'
 
 def turn(c,msg,day=None):
     c.pop('inference',None)
@@ -124,8 +125,10 @@ def turn(c,msg,day=None):
         return say(c,'review')
     if reply and c['status']=='open':
         if c.get('last_prompt')==reply and not proposal:
-            c.update(status='human',action='review',proposal={})
-            return say(c,'review')
+            if c.get('scheduling'):
+                reply=local(c,['You can tap one of the options below, or tell me another preference.','नीचे दिए विकल्पों में से चुनें या अपनी पसंद बताइए।','கீழே உள்ள விருப்பத்தைத் தேர்ந்தெடுக்கலாம் அல்லது வேறு விருப்பத்தைச் சொல்லலாம்.','Neeche se option chuniye ya apni preference bataiye.'])+' '+reply
+            else:
+                reply=local(c,['Could you tell me a little more about what you need for this delivery?','डिलीवरी के बारे में थोड़ा और बताएँगे?','விநியோகத்திற்கு என்ன உதவி தேவை என்று கொஞ்சம் விளக்க முடியுமா?','Delivery mein kya help chahiye? Thoda aur bataiye.'])
         c['last_prompt']=reply
     return reply
 
@@ -136,22 +139,29 @@ def interpret(c,msg,day=None):
         c.update(status='blocked',action='opt_out',proposal={})
         return ''
     if c['status']!='open': return ''
-    if has('[ऀ-ॿ]'): c['language']='hi'
-    elif has('[஀-௿]'): c['language']='ta'
-    elif has(r'\b(haan|nahi|kal|parso|aaj|ghar|karo|bhej|galat|chahiye|hai|kya|tha)\b'): c['language']='hinglish'
-    elif has(r'\b(please|tomorrow|address is|return|want|online instead)\b'): c['language']='en'
+    c['language']=dialogue.language(c,t)
+    if not has(r"don't|do not|no need|nahi chahiye|नहीं चाहिए|வேண்டாம்") and has(r'\b(?:talk|speak|connect|transfer).{0,20}(?:human|agent|support|person|representative)|^(?:human|agent|support|live agent)$|insaan se|agent se|इंसान से|एजेंट से|மனிதரிடம்|ஊழியருடன்'):
+        c.update(status='human',action='review',proposal={})
+        return say(c,'review')
+    if has(r"no (?:human|agent)|don.t (?:need|want) (?:a |an )?(?:human|agent)|agent nahi chahiye"):
+        return local(c,['I can help here. What do you need for your delivery?','मैं यहीं मदद कर सकता हूँ। क्या करना है?','நான் இங்கே உதவுகிறேன். என்ன செய்ய வேண்டும்?','Main yahin help karunga. Kya karna hai?'])
+    if not has(r'cancel|refund|discount|return|online|upi|वापस|ரத்து|திருப்பி'):
+        social=dialogue.social(c,t,local)
+        if social: return social
     p=c.pop('proposal',{})
     if c.pop('offered_retry',False) and t in ('yes','yes please','ok','haan','हाँ','ஆம்'):
         t='reattempt'
     if re.search(RETRY,t):
         c.pop('partial',None)
         c.pop('draft',None)
+    if not p and t in ('no','nope','नहीं','nahi','இல்லை'):
+        c.pop('offered_retry',None)
+        return local(c,['Okay. What would work better for you?','ठीक है। आपके लिए क्या बेहतर रहेगा?','சரி. உங்களுக்கு எது வசதியாக இருக்கும்?','Theek hai. Aapko kya suit karega?'])
+    if not p and not c.get('draft') and not c.get('partial') and t in ('yes','haan','हाँ','हां','ஆம்','ok','okay','sure','yes please'):
+        return schedule(c,'reattempt',day or today(),{})
     if p and t in ('change','no','nope','नहीं','nahi','இல்லை'):
         if p['action']=='address_update': return say(c,'addr')
         return schedule(c,'reattempt',day or today(),{})
-    if re.search(r'\b(human|speak to an agent|talk to support)\b',t):
-        c.update(status='human',action='review')
-        return say(c,'review')
     if p and re.fullmatch(r'(yes(,? (correct|please|confirm|that.s right))?|sure|correct|confirmed|confirm|okay|ok|han|ha|जी हाँ|हां|சரி|ஆம் சரி|haan( sahi hai)?|हाँ(,? सही है)?|ஆம்(,? சரி)?)[.!।]*',t):
         if p['action']=='reattempt' and p['date']<str(day or today()): return say(c,'slot')
         c.update(status='queued',action=p['action'],proposal=p)
@@ -161,7 +171,7 @@ def interpret(c,msg,day=None):
     if has(r"don.t (cancel|return)|do not (cancel|return)|not (tomorrow|today)|नहीं भेजना"): return say(c,'slot')
     if has(r"no (upi|online|prepaid)|don.t want (upi|online|prepaid)|don.t (pay|send a link)"): return say(c,'slot')
     if has('idiot|pagal|बेकार|பயனற்ற|bekaar|go to hell'): model='abuse'
-    elif has('match|cricket|मैच|மேட்ச்'): model='other'
+    elif has('match|cricket|मैच|மேட்ச்|recommend a|phone batao|weather|movie|recipe'): model='other'
     elif has('discount|refund|free delivery|free shipping|cashback|छूट|रिफंड|मुफ्त|தள்ளுபடி|இலவச|பணத்தை திரும்ப'): model='promise'
     elif has('not ordered|did not order|didn.t order|cancel|return it|refuse|don.t want|do not want|nahi chahiye|नहीं चाहिए|வேண்டாம்|never ordered|wapas|वापस|रद्द|ரத்து|திருப்பி'): model='return'
     elif has('upi|online|prepaid|ऑनलाइन|ஆன்லைன'): model='pay'
@@ -203,11 +213,19 @@ def interpret(c,msg,day=None):
         model=local_intent(safe,c.get('language','en'))
         if model:
             c['inference']='Qwen · '+model
-        if model=='retry': return schedule(c,'reattempt',day or today(),{})
-        if model=='human':
-            c.update(status='human',action='review')
-            return say(c,'review')
+        if model=='retry':
+            if not re.search(r'courier|deliver|parcel|attempt|come|bring|visit|available|home|back|missed|time|receive|reschedul|drop|send|resend|office|aana|bhej|ghar|dobara|phir|lena|पार्सल|घर|भेज|डिलीवरी|आना|आएँ|பார்சல|கொண்டு வர|விநியோக|வீடு|அனுப்ப|வரவும்',t):
+                c['action']='redirect'
+                return dialogue.clarify(c,local,model,safe)
+            return schedule(c,'reattempt',day or today(),{})
+        if model in ('human','abuse','return','other',''):
+            # Inference cannot end a chat, escalate it, or suggest a return on its own.
+            c['action']='redirect'
+            return dialogue.clarify(c,local,model,safe)
         if model=='address': return say(c,'addr')
+        if model=='pay' and not re.search(r'pay|card|bill|bank|money|cash|settle|digital|electronic|wallet|paise|paisa|पैसे|कार्ड|भुगतान|बैंक|கார்டு|பணம்|செலுத்த',t):
+            c['action']='redirect'
+            return dialogue.clarify(c,local,model,safe)
     if model in ('return','pay'):
         for field in ('scheduling','slot','delivery_date','time_conflict','draft','partial'): c.pop(field,None)
         key='rto' if model=='return' else 'prepaid'
