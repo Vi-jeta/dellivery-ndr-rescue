@@ -1,0 +1,46 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dellivery · Voice</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#e9f2ed;color:#f3fffc;font:16px/1.5 system-ui;display:grid;place-items:center;min-height:100dvh;padding:16px}main{background:#132e34;width:min(100%,410px);padding:34px 26px;border-radius:28px;text-align:center;box-shadow:0 18px 40px #1234}small{color:#9ddccb;letter-spacing:2px;font-weight:bold}b{display:grid;place-items:center;margin:32px auto 20px;background:#2a5758;border-radius:50%;width:94px;height:94px;font-size:38px}h1{font-size:24px;margin:10px}p{color:#d4e6e4;min-height:72px}button{border:none;font:600 16px system-ui;border-radius:14px;padding:14px;width:100%;margin:6px 0;background:#7aebc5;color:#103632;cursor:pointer}button:last-child:not(:first-child){background:#ffd9d6;color:#742322}footer{font-size:12px;margin-top:24px;color:#b9cece}.ring{animation:pulse 1s infinite alternate}@keyframes pulse{to{box-shadow:0 0 0 16px #81ffcf33}}
+</style>
+<main><small>DELLIVERY / VOICE</small><b id="icon">☎</b><h1 id="title">Connecting…</h1><p id="copy"></p><div id="actions"></div><footer>Browser call · No microphone or phone number required</footer></main>
+<script>
+const el=id=>document.getElementById(id),key=location.hash.slice(1)
+let ctx,ringTimer,sound,seen='',busy=false,finished=false
+function stop(){clearInterval(ringTimer);if(sound)sound.pause()}
+function ring(){if(!ctx)return;let o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=510;g.gain.value=.055;o.connect(g).connect(ctx.destination);o.start();o.stop(ctx.currentTime+.42)}
+function show(title,copy,buttons=[]){
+ el('title').textContent=title;el('copy').textContent=copy
+ el('actions').replaceChildren(...buttons.map(([label,a])=>{
+ let b=document.createElement('button');b.textContent=label;b.onclick=()=>act(a);return b}))
+}
+async function act(action='poll'){
+ if(finished||busy&&action==='poll')return
+ if(action==='enable'&&window.AudioContext){ctx=new AudioContext();ctx.resume()}
+ if(action!=='poll')stop()
+ if(action==='answer'&&sound)sound.play().catch(()=>{})
+ let seq=++version;busy=true
+ try{
+ let r=await fetch('/voice/session',{method:'POST',headers:{'X-Call':key,'Content-Type':'application/json'},body:JSON.stringify({action})})
+ if(seq!==version)return
+ if(!r.ok){if(r.status===410){finished=true;stop();show('Link expired','Request a new link from the desk.')}return}
+ let c=await r.json()
+ if(seq!==version)return
+ let stamp=JSON.stringify(c);if(stamp===seen)return;seen=stamp
+ el('icon').className=c.state==='calling'?'ring':''
+ if(c.state==='ended'){
+ finished=true;stop();show('Call ended',action==='1'?'Choose a day and time in the delivery chat.':action==='2'?'The desk will take over the chat.':'You can close this window.');return
+ }
+ if(!sound){sound=new Audio('/voice/audio/'+c.language);sound.preload='auto'}
+ if(c.state==='calling'){
+ ring();ringTimer=setInterval(ring,2500);show('Incoming call','Dellivery · Missed delivery',[['Answer','answer'],['Decline','disable']])
+ }else if(c.state==='connected'){
+ show('Delivery options','Choose an option below. No shipment changes will be made without confirmation in chat.',[['1   Arrange redelivery in chat','1'],['2   Speak with the desk in chat','2'],['3   End call','3']])
+ }else if(!c.enabled){
+ show('Missed delivery','Allow one automated voice call if you don’t reply? Keep this page open. '+(c.demo?'Demo timing is about 10 seconds.':'The call follows one unanswered reminder.'),[['Allow one browser call','enable']])
+ }else show(c.reminded?'Reminder sent':'Call enabled','Waiting for a chat reply. Keep this page open to receive the call.',[['Disable call','disable']])
+ }catch(e){seen='';stop();show('Reconnecting','Checking call status…')}finally{if(seq===version)busy=false}
+}
+let version=0;act();setInterval(()=>act(),2000)
+document.addEventListener('keydown',e=>{if(['1','2','3'].includes(e.key)&&el('title').textContent==='Delivery options')act(e.key)})
+</script></html>

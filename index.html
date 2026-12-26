@@ -7,9 +7,9 @@
 <header><strong>Dellivery<i>.</i></strong> / &nbsp; Operations <small id=env></small></header>
 <main><h1>Rescue desk</h1><div id=guide></div><nav id=metrics></nav>
 <section><aside><div class=row><input id=q placeholder="AWB, brand, reason, language"><select id=filter><option value="">All cases</option><option>open</option><option>human</option><option>queued</option><option>done</option><option>blocked</option><option>closed</option></select></div><div id=list></div></aside>
-<div id=room><div class=row><div id=info>Loading shipments…</div><button id=take hidden>Take over</button></div><div id=chat></div><div id=choices style="display:flex;gap:6px;flex-wrap:wrap;padding:0 12px;background:#edf3f2"></div>
+<div id=room><div class=row><div id=info>Loading shipments…</div><button id=voice hidden>Voice link</button><button id=take hidden>Take over</button></div><div id=chat></div><div id=choices style="display:flex;gap:6px;flex-wrap:wrap;padding:0 12px;background:#edf3f2"></div>
 <form id=form><select id=mode><option value=customer>Customer</option><option value=ops>Desk</option></select><input id=msg aria-label='Customer message' placeholder="Try “tomorrow evening”" maxlength=1500><select id=template hidden><option value=slot>Ask for time</option><option value=addr>Ask for address</option><option value=prepaid>Offer payment link</option><option value=rto>Confirm return</option></select><button id=send>Send</button></form></div></section>
-<footer id=note></footer></main>
+<dialog id=invite style="max-width:390px;border:0;border-radius:18px;padding:24px;color:#183532"><h2>Customer voice link</h2><p>Open this private link in a customer browser. Opt in and leave it open without replying. In the reviewer demo, the reminder and call arrive about five seconds apart.</p><a id=receiver target="_blank" rel="noopener noreferrer">Open customer call screen ↗</a><hr><button id=copyVoice>Copy link</button> <button onclick="this.closest('dialog').close()">Close</button></dialog><footer id=note></footer></main>
 <script>
 const $=id=>document.getElementById(id),esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 const demo=location.pathname==='/',sid=sessionStorage.demoId||(sessionStorage.demoId=crypto.randomUUID())
@@ -28,6 +28,7 @@ if(id!==i){$('msg').value='';$('mode').value='customer';swap()}
 id=i;render()
 let c=await api('/cases/'+encodeURIComponent(i));if(i!==id)return
 current=c
+$('voice').hidden=c.status!='open'||c.answered||i.startsWith('eval_')||!!c.ring
 $('choices').replaceChildren(...(c.choices||[]).map(([label,value])=>{
 let b=document.createElement('button');b.textContent=label;b.style.cssText='color:#08664e;margin:6px 0;font-weight:600'
 b.onclick=()=>{if(id===i&&!busy){$('msg').value=value;post('customer')}};return b
@@ -56,6 +57,8 @@ $('list').onclick=e=>{let b=e.target.closest('button');if(b)b.dataset.id?select(
 $('q').oninput=$('filter').onchange=render
 async function post(mode){if(!id||busy)return;busy=true;$('send').disabled=true;$('send').textContent='Working…';try{await api('/cases/'+encodeURIComponent(id),{mode,text:mode=='ops'?$('template').value:$('msg').value,id:crypto.randomUUID()});$('msg').value='';await refresh()}catch(e){alert(e.message)}finally{busy=false;$('send').textContent='Send';$('send').disabled=current?.status==='blocked'}}
 $('form').onsubmit=e=>{e.preventDefault();post($('mode').value)}
+$('voice').onclick=async()=>{try{const result=await api('/calls/'+encodeURIComponent(id),{});$('receiver').href=result.url;$('copyVoice').textContent='Copy link';$('invite').showModal()}catch(e){alert(e.message)}}
+$('copyVoice').onclick=async()=>{await navigator.clipboard.writeText($('receiver').href);$('copyVoice').textContent='Copied'}
 $('take').onclick=()=>post(current.status=='human'?'resume':'take')
 let busy=false;refresh();setInterval(()=>{if(!busy&&!document.hidden)refresh()},5000)
 </script></html>

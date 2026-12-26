@@ -8,6 +8,8 @@ flowchart TD
   Store --> Bot[Conversation state and templates]
   Bot <-->|ambiguous replies only| Q[Local Qwen3 classifier]
   Desk[Authenticated operator] <--> Store
+  Bot -->|one reminder then silence and opt-in| IVR[Private browser voice session]
+  IVR -->|keypad| Bot
   Bot --> Gate{Allowed and confirmed?}
   Gate -->|yes| Jobs[Transactional jobs]
   Gate -->|needs details| Bot

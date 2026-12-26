@@ -313,3 +313,59 @@ def test_payment_link_consent():
     assert not confirms('please send the link','rto')
     assert not confirms('please send the link tomorrow','prepaid')
     assert not confirms('please do not send the link','prepaid')
+
+def test_cross_city_guard_and_correction(monkeypatch):
+    import coverage_area
+    for city,prefix in coverage_area.PREFIXES.items():
+        assert coverage_area.city_ok(dict(city=city,pincode=prefix+'013'))
+        assert not coverage_area.city_ok(dict(city=city,pincode='999999'))
+    c=dict(status='open',city='Mumbai',language='en')
+    assert 'Mumbai' in turn(c,'Flat 4, Lake View, near School, 560038')
+    assert not c.get('proposal')
+    turn(c,'400013')
+    assert c['proposal']['line1']=='Flat 4, Lake View'
+    assert c['proposal']['pincode']=='400013'
+    monkeypatch.setattr(app,'key','fake')
+    monkeypatch.setattr(app,'api',lambda *a: (_ for _ in ()).throw(AssertionError()))
+    assert app.deliver('DEMO','address_update',dict(city='Mumbai',pincode='560038'),'test',0)=='pin'
+
+def test_same_city_carrier_rejection(monkeypatch):
+    calls=[]
+    monkeypatch.setattr(app,'key','fake')
+    def fake(route,*args):
+        calls.append(route)
+        return {'serviceable':False}
+    monkeypatch.setattr(app,'api',fake)
+    assert app.deliver('DEMO','address_update',dict(city='Delhi',pincode='110099'),'test',0)=='pin'
+    assert calls==['pincodes/110099']
+
+def test_browser_voice(monkeypatch):
+    client=TestClient(app.app)
+    now=[time.time()]
+    monkeypatch.setattr(app.time,'time',lambda:now[0])
+    for option in ['1','2','3','disable','STOP','hello','take','missed']:
+        headers={'X-Demo':str(uuid.uuid4())}
+        path='/demo/cases/DEMO000011'
+        url=client.post('/demo/calls/DEMO000011',headers=headers).json()['url']
+        def action(a='poll'):
+            return client.post('/voice/session',headers={'X-Call':url.split('#')[1]},json={'action':a}).json()
+        assert not action()['enabled']
+        assert action('enable')['enabled']
+        now[0]+=6
+        assert action()['reminded']
+        now[0]+=6
+        assert action()['state']=='calling'
+        if option in ('1','2','3'):
+            assert action('answer')['state']=='connected'
+            assert action(option)['state']=='ended'
+        elif option=='missed': now[0]+=46
+        elif option=='disable': action('disable')
+        else:
+            client.post(path,headers=headers,json={'id':uuid.uuid4().hex,'mode':'take' if option=='take' else 'customer','text':option})
+        assert action()['state']=='ended'
+        c=client.get(path,headers=headers).json()
+        assert sum(row[0]=='Reminder' for row in c['chat'])==1
+        assert sum('ringing' in row[1] for row in c['chat'])==1
+        if option=='1': assert c['scheduling'] and not c.get('proposal')
+        if option in ('2','take','missed'): assert c['status']=='human'
+        if option=='STOP': assert c['status']=='blocked'

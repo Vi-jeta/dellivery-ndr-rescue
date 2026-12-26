@@ -63,14 +63,20 @@ def tick(now):
     with lock,active.get():
         for body, in active.get().execute("""select body from cases where json_extract(body,'$.status')='open' and json_extract(body,'$.due')<=?""",(now,)).fetchall():
             c=json.loads(body)
-            if c.get('answered'):
+            if c.get('ring') in ('calling','connected'):
+                c.update(ring='missed',status='human',due=None)
+                log(c,'System','No keypad response · transferred to desk')
+            elif c.get('answered'):
                 c['due']=None
+            elif c.get('reminded') and c.get('voice_opt') and not c.get('ring'):
+                c.update(ring='calling',due=now+45)
+                log(c,'System','Outbound browser call · ringing')
             elif c.get('reminded'):
                 c['status']='human'
                 log(c,'System','Transferred to desk after inactivity')
             else:
                 log(c,'Reminder',opening(c))
-                c.update(reminded=True,due=now+1800)
+                c.update(reminded=True,due=now+(5 if c.get('fast_voice') else 1800))
             save(c)
 
 def enqueue(c):
@@ -99,6 +105,9 @@ def handle(awb,x):
         mode=x.get('mode','customer')
         t=x.get('text','').strip()
         if c['status']=='blocked': return c
+        if mode in ('take','customer') and c.get('voice_opt'):
+            c.update(voice_opt=False,ring='ended')
+            log(c,'System','Browser call cancelled or ended')
         if mode in ('take','resume') and c['status'] in ('open','human'):
             c.pop('last_prompt',None)
             c.update(status='human' if mode=='take' else 'open',due=time.time()+1800)
@@ -122,7 +131,7 @@ def handle(awb,x):
                 active.get().execute('insert or ignore into blocked values(?)',(phone,))
                 for other, in active.get().execute('select id from cases where phone=?',(phone,)).fetchall():
                     obj=c if other==awb else get(other)
-                    obj.update(status='blocked',action='opt_out',proposal={})
+                    obj.update(status='blocked',action='opt_out',proposal={},voice_opt=False,ring='ended')
                     active.get().execute("update jobs set state='cancelled' where awb=? and state='pending'",(other,))
                     enqueue(obj)
                     save(obj)
@@ -162,8 +171,9 @@ def deliver(awb,a,p,op,tries):
     awb=awb.split('_',2)[2] if awb.startswith('eval_') else awb
     route='shipments/'+awb
     if a=='address_update':
+        if not coverage_area.city_ok(p): return 'pin'
         if token and not call('pincodes/'+p['pincode'])['serviceable']: return 'pin'
-        if not token and p['pincode']=='999999': return 'pin'
+
     if a=='reattempt':
         if tries and token:
             history=call(route)['timeline']
@@ -412,3 +422,80 @@ def eval_message(id:str,x:Message):
             c=get(internal)
             if c.get('sync')=='review': raise HTTPException(502,'Write needs review')
             return dict(messages=replies(c,n))
+
+# Capability links are time-limited, held in memory and scoped to one shipment.
+# The receiver never gets a desk password, phone, raw chat or grader credentials.
+from contextlib import nullcontext
+from voice_prompts import PROMPTS
+invites={}
+
+def issue_invite(awb,session=None):
+    with lock:
+        c=get(awb)
+        if awb.startswith('eval_') or c['status']!='open' or c.get('answered') or c.get('ring'):
+            raise HTTPException(409,'Only unanswered non-grader conversations are eligible.')
+        now=time.time()
+        for token,(expires,sid,item) in list(invites.items()):
+            if expires<=now or (session==sid and item==awb): invites.pop(token)
+        token=secrets.token_urlsafe(32)
+        invites[token]=(now+7200,session,awb)
+        return {'url':'/voice#'+token}
+
+@app.post('/calls/{awb}',dependencies=[Depends(auth)])
+def invite_operator(awb:str):
+    return issue_invite(awb)
+
+@app.post('/demo/calls/{awb}')
+def invite_demo(awb:str,x_demo:str=Header()):
+    with preview_store(x_demo): return issue_invite(awb,x_demo)
+
+@app.get('/voice')
+def receiver():
+    return FileResponse('voice.html',headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer'})
+
+@app.get('/voice/audio/{lang}')
+def audio_prompt(lang:str):
+    if lang not in PROMPTS: raise HTTPException(404)
+    path=Path('prompt-'+lang+'.wav')
+    if not path.exists(): raise HTTPException(404)
+    return FileResponse(path,media_type='audio/wav')
+
+@app.post('/voice/session')
+def call_state(x:dict,x_call:str=Header()):
+    with lock:
+        entry=invites.get(x_call)
+        if not entry or entry[0]<=time.time(): raise HTTPException(410)
+        _,sid,awb=entry
+        if sid and sid not in previews: raise HTTPException(410)
+        with (preview_store(sid) if sid else nullcontext()),active.get():
+            now=time.time()
+            c=get(awb)
+            action=x.get('action','poll')
+            state=c.get('ring','waiting')
+            if c['status']!='open' or c.get('answered') or state in ('ended','missed'):
+                return {'state':'ended'}
+            if action=='enable' and not c.get('voice_opt'):
+                c.update(voice_opt=True,fast_voice=bool(sid))
+                if sid: c['due']=now+5
+                log(c,'System','Customer opted in to one browser call')
+            elif action=='disable':
+                c.update(voice_opt=False,ring='ended',fast_voice=False,due=now+1800)
+                log(c,'System','Customer disabled voice or declined call')
+            elif action=='answer' and state=='calling':
+                c.update(ring='connected',due=now+90)
+                log(c,'System','Browser call answered')
+            elif action in ('1','2','3') and state=='connected':
+                c.update(ring='ended',voice_opt=False,answered=True,due=None)
+                log(c,'System','Browser keypad · '+action)
+                if action=='1':
+                    c.pop('proposal',None)
+                    if 'reattempt' in policy(c).get('allowed_actions',['reattempt']):
+                        log(c,'Desk',schedule(c,'reattempt',today(),{}))
+                    else: c['status']='human'
+                if action=='2': c['status']='human'
+                log(c,'System',{'1':'Continue in chat','2':'Transferred to desk','3':'Call ended'}[action])
+            elif action not in ('poll','enable'):
+                raise HTTPException(409)
+            if action!='poll': save(c)
+            return dict(state=c.get('ring','waiting'),enabled=bool(c.get('voice_opt')),
+                        reminded=bool(c.get('reminded')),demo=bool(sid),language=c['language'])

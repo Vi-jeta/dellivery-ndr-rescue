@@ -1,3 +1,4 @@
+import coverage_area
 import dialogue
 import re, datetime as dt, os, httpx, json
 
@@ -223,6 +224,11 @@ def interpret(c,msg,day=None):
         pin=has(r'(?<!\d)[1-9]\d{5}(?!\d)')
         if not pin: return say(c,'pin')
         p=dict(action='address_update',**c.pop('draft'),pincode=pin[0])
+        if not coverage_area.city_ok(p):
+            c['draft']={k:p[k] for k in ('line1','landmark','city')}
+            if c['city'].lower().strip() not in coverage_area.ALIASES:
+                c.update(action='review',status='human')
+            return coverage_area.correction(c)
         c['proposal']=p
         return ', '.join(list(p.values())[1:])+' · '+say(c,'confirm')
     else:
@@ -260,3 +266,4 @@ def interpret(c,msg,day=None):
     if model=='abuse': c['status']='closed'
     else: c['offered_retry']=True
     return say(c,key)+('' if model=='abuse' else ' '+local(c,['Can I arrange another attempt?','फिर से डिलीवरी करें?','மீண்டும் அனுப்பலாமா?','Dobara delivery karein?']))
+

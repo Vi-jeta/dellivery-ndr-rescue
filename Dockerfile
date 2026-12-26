@@ -5,7 +5,7 @@ RUN python -c "from urllib.request import urlretrieve as get; get('https://githu
  && echo "1d61e10a443e3e335a979eecde30bab6c2489a1e876632e22e0695178d368b67  model.gguf" | sha256sum -c - \
  && mkdir llama && tar -xzf runtime.tgz --strip-components=1 -C llama --wildcards '*/llama-server' '*/lib*.so*'
 FROM python:3.11-slim-trixie
-RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 libcurl4t64 libstdc++6 && mkdir -p /data
+RUN apt-get update && apt-get install -y --no-install-recommends espeak-ng libgomp1 libcurl4t64 libstdc++6 && mkdir -p /data
 WORKDIR /desk
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
@@ -13,5 +13,6 @@ COPY --from=inference /opt/llama /opt/llama
 COPY --from=inference /opt/model.gguf /opt/model.gguf
 ENV LD_LIBRARY_PATH=/opt/llama DB=/data/rescue.db LOCAL_MODEL=Qwen3-0.6B
 RUN /opt/llama/llama-server --version
-COPY *.py *.json index.html ./
+COPY *.py *.json *.html ./
+RUN python voice_prompts.py
 CMD ["python","serve.py"]

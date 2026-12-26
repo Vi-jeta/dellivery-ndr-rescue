@@ -1,6 +1,6 @@
 # Dellivery | Rescue desk
 
-A single-process pilot for failed COD deliveries. The browser combines a desk inbox with a customer simulator. Messages stay in the app. No WhatsApp provider or outbound phone channel is connected.
+A single-process pilot for failed COD deliveries. The browser combines a desk inbox with a customer simulator. Messages stay in the app. An opt-in automated voice call runs in a separate customer browser. There is no WhatsApp provider or phone-network connection.
 
 ## Reviewer access and feature status
 
@@ -15,7 +15,7 @@ A single-process pilot for failed COD deliveries. The browser combines a desk in
 | Chat | English, Hinglish, Hindi and Tamil. One reminder, escalation, explicit confirmation and STOP. |
 | Desk | Filter, timeline, approved human templates, takeover, contact and recovery metrics. |
 | Brand policy | Sample greetings by tone, languages and action allowlists in brands.json. Mint Leaf excludes prepaid. |
-| Bonus | Native Hindi and Tamil script. Live PIN serviceability before address write. Demo simulates rejection with 999999. No outbound phone calls. |
+| Bonus | Native Hindi and Tamil script. Live PIN serviceability before address write. Opt-in outbound browser IVR, four offline speech prompts and pilot city checks. No telephone dialing. |
 | Limits | Free instance may sleep and lose local state. Cold starts can take a minute or more. No guaranteed production SLA. |
 
 ### Quick demonstration
@@ -97,7 +97,7 @@ Contacted counts first outreach. Resolved counts completed requests including re
 
 Set DESK_PASSWORD and run `docker compose up --build -d`. The default binds to localhost and starts empty. For grading set ENABLE_EVAL=1 before startup. For a synthetic demonstration use DEMO_FEED=1 on a separate volume. For continuous polling supply TMS_KEY on a separate installation. GET /health reports process availability. Use HTTPS at the reverse proxy and disable request logging. Install the optional local classifier separately if required. The default rules work without a model.
 
-Tests include multilingual sample replay (separate command), split address collection, slot correction, negation, serviceability rejection, STOP, one reminder, takeover suppression, duplicate confirmation and simulated response loss. Sandbox smoke tests observed REATTEMPT_SCHEDULED once after two confirmations, ADDRESS_UPDATED, PAYMENT_LINK_SENT, RTO_CONFIRMED and CUSTOMER_OPTED_OUT on synthetic shipments. An initial address trial with 110001 did not update the timeline. A separate trial with 560038 succeeded. The serviceability endpoint is authoritative for coverage. The app retains the original city and does not verify city-to-PIN consistency. Route cross-city changes to an operator.
+Tests include multilingual sample replay (separate command), split address collection, slot correction, negation, serviceability rejection, STOP, one reminder, takeover suppression, duplicate confirmation and simulated response loss. Sandbox smoke tests observed REATTEMPT_SCHEDULED once after two confirmations, ADDRESS_UPDATED, PAYMENT_LINK_SENT, RTO_CONFIRMED and CUSTOMER_OPTED_OUT on synthetic shipments. An initial address trial with 110001 did not update the timeline. A separate trial with 560038 succeeded. The serviceability endpoint is authoritative for coverage. The app validates pilot city routing prefixes and retains the original city. Route cross-city changes to an operator.
 
 
 
@@ -109,3 +109,14 @@ Tests include multilingual sample replay (separate command), split address colle
 | Implementation | Codex generated and revised FastAPI, SQLite jobs, browser UI, Docker configuration and tests. | Pytest, sample replay, syntax checks and Render smoke tests. |
 | Model selection | Qwen3-0.6B via llama.cpp classifies ambiguous intent and composes constrained clarification replies locally. Codex tuned the prompt using eight multilingual examples. | Initial 2/8 improved to 8/8 on those development examples. No held-out accuracy claim. |
 | Evaluation and limits | Codex used the supplied examples to refine rules. The model never receives tools or write credentials. | 300/300 is in-sample and excludes hidden cases, prose quality and final delivery. See report.txt. |
+
+
+## Free outbound browser voice
+
+Select an unanswered case at /, click **Voice link** and open the customer screen. Choose **Allow one browser call**. Keep that tab open. In the synthetic demo the scheduler sends one reminder after five seconds and rings about five seconds later. Answer to hear the recorded instructions. Press 1 to arrange another delivery in chat, 2 to request the desk or 3 to end. Option 1 never books a shipment. Return to the chat to pick and confirm a slot. A chat reply, STOP or takeover stops ringing. A missed call routes to the desk. Use a fresh case to repeat.
+
+The operator route /desk uses a 30-minute reminder and another 30 minutes before calling. A private two-hour invitation must be opened and accepted in the customer browser. Only trusted recipients should receive the URL. No calls to phone numbers, paid APIs, microphone or background push. Browser autoplay, connectivity, device muting, free-host sleep and tab suspension can affect ringing. Evaluator cases never generate calls. The Docker build synthesizes generic prompts with eSpeak NG. For native development install eSpeak NG and run python voice_prompts.py before starting the app.
+
+## City checks
+
+coverage_area.py maps the ten pilot cities to the three-digit routing prefixes in the supplied feed. Bangalore, Bombay, New Delhi and Madras aliases are supported. The policy checks the original city before confirmation and rechecks the proposed city and PIN before writing. Unsupported cities go to manual review. A mismatch retains the street and landmark for correction. The operator or grader TMS flow additionally checks serviceability. Public simulation performs local validation only. A prefix match is not proof of street-level coverage or a nationwide postal directory.

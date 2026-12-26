@@ -10,7 +10,7 @@ The brief reports that 18% of COD shipments fail on their first attempt. Agents 
 
 Poll open NDRs, because the kickoff identified dropped webhooks. Record the failed attempt and open a conversation for each eligible AWB. Ask for a slot, corrected address, payment link consent or return confirmation. Check the PIN before writing. Allow today through day three in IST except Sundays. Keep STOP suppression across the tenant, end abuse politely, and escalate after one unanswered reminder. Pilot assumption: remind after 30 minutes and transfer after a further 30. The desk owns ambiguous outcomes and exceptions.
 
-Pilot scope covers the web chat simulator, approved templates, sandbox writes and audit history. Exclude voice, refunds, discounts, payment collection, production WhatsApp transport and carrier dispatch changes. The first release assumes one active NDR per AWB and one application replica. Use a separate deployment per operating tenant. Confirm cutoff times, repeat attempts, allowed brand actions and escalation ownership before extending the pilot.
+Pilot scope covers the web chat simulator, approved templates, sandbox writes and audit history. Include opt-in browser voice for unanswered cases. Exclude phone dialing, refunds, discounts, payment collection, production WhatsApp transport and carrier dispatch changes. The first release assumes one active NDR per AWB and one application replica. Use a separate deployment per operating tenant. Confirm cutoff times, repeat attempts, allowed brand actions and escalation ownership before extending the pilot.
 
 ## Measurement plan
 
