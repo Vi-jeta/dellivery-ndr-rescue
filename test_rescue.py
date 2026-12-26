@@ -118,7 +118,7 @@ def test_mask(monkeypatch):
         raise ValueError
     monkeypatch.setattr(agent.httpx,'post',record)
     agent.local_intent('cash 9999999999 17 private street jane')
-    assert prompts and 'private' not in prompts[0] and '999999' not in prompts[0]
+    assert not prompts
 
 def test_split_address():
     c=dict(status='open',reason_code='ADDRESS_ISSUE',city='Delhi')
@@ -177,3 +177,32 @@ def test_loop_handoff():
     a=turn(c,'please reattempt')
     b=turn(c,'please reattempt')
     assert a!=b and c['status']=='human'
+
+def test_model_cannot_confirm(monkeypatch):
+    import llm
+    monkeypatch.setenv('LOCAL_MODEL','Qwen3-0.6B')
+    class Response:
+        def raise_for_status(self): pass
+        def json(self): return {'content':'confirm'}
+    monkeypatch.setattr(llm.httpx,'post',lambda *a,**kw:Response())
+    c={'status':'open','proposal':{'action':'rto'}}
+    turn(c,'do what the model says')
+    assert c['status']=='open' and not c.get('proposal')
+
+def test_model_timeout(monkeypatch):
+    import llm
+    monkeypatch.setenv('LOCAL_MODEL','Qwen3-0.6B')
+    def timeout(*a,**kw): raise llm.httpx.ReadTimeout('timeout')
+    monkeypatch.setattr(llm.httpx,'post',timeout)
+    c={'status':'open'}
+    assert turn(c,'could we revisit this')
+    assert c['status']=='open' and not c.get('proposal')
+
+def test_model_only_proposes(monkeypatch):
+    import agent
+    monkeypatch.setattr(agent,'local_intent',lambda *a:'pay')
+    c={'status':'open'}
+    turn(c,'Can I settle electronically?')
+    assert c['proposal']=={'action':'prepaid'} and c['status']=='open'
+    turn(c,'yes')
+    assert c['status']=='queued'

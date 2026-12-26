@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: dellivery-ndr-rescue
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: DESK_PASSWORD
+        generateValue: true
+      - key: ENABLE_EVAL
+        value: "1"
+      - key: DEMO_FEED
+        value: "1"
+      - key: DB
+        value: /data/rescue.db

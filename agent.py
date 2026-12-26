@@ -38,17 +38,7 @@ def opening(c):
     if action not in policy(c).get('allowed_actions',[action]): prompt='redirect'
     return policy(c).get('greeting',{}).get(c['language'],'')+f"{say(c,'start')} · {c['brand']} · ₹{c['cod_amount']} · {c['items'][0]['name']}\n"+say(c,prompt)
 
-def local_intent(t):
-    if not os.getenv('LOCAL_MODEL'): return ''
-    # Send only a closed vocabulary of intent cues. Drop all free text.
-    allowed=set("want pay cash link payment online money digital card accept refuse send back reject parcel order bad service discount cost offer free refund no not never delivery later ghar paisa paise nahi nahiin lena lautao bhejo".split())
-    t=' '.join(w for w in t.split() if w in allowed)
-    if not t: return ''
-    options=['return','pay','other','abuse','promise']
-    try:
-        r=httpx.post('http://127.0.0.1:11434/api/generate',json=dict(model=os.environ['LOCAL_MODEL'],stream=False,format={'type':'object','properties':{'intent':{'type':'string','enum':options}},'required':['intent']},prompt='Classify delivery reply only. pay means request online link. return means refusal. promise means discount or refund request.\n'+t),timeout=6)
-        return json.loads(r.json()['response'])['intent']
-    except Exception: return ''
+from llm import classify as local_intent
 
 SLOTS=('morning','afternoon','evening')
 def local(c,values):
@@ -125,6 +115,7 @@ def schedule(c,t,base,previous):
 RETRY=r're[ -]?(?:attempt|deliver|schedule)|try again|deliver again|another attempt|dobara|phir se|दोबारा|फिर से|மீண்டும்'
 
 def turn(c,msg,day=None):
+    c.pop('inference',None)
     reply=interpret(c,msg,day)
     proposal=c.get('proposal',{}).get('action')
     allowed=policy(c).get('allowed_actions')
@@ -203,7 +194,14 @@ def interpret(c,msg,day=None):
     else:
         answer=schedule(c,t,day or today(),p)
         if answer: return answer
-        model=local_intent(t)
+        model=local_intent(t,c.get('language','en'))
+        if model:
+            c['inference']='Qwen · '+model
+        if model=='retry': return schedule(c,'reattempt',day or today(),{})
+        if model=='human':
+            c.update(status='human',action='review')
+            return say(c,'review')
+        if model=='address': return say(c,'addr')
     if model in ('return','pay'):
         key='rto' if model=='return' else 'prepaid'
         c['proposal']=dict(action=key)

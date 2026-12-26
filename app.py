@@ -98,6 +98,7 @@ def handle(awb,x):
             c.update(answered=True,due=time.time()+1800)
             before=c['status']
             reply=turn(c,t)
+            if c.get('inference'): log(c,'System',c['inference'])
             if reply:
                 log(c,'Desk',reply)
                 if c['action']=='close_politely': log(c,'Desk','Help - '+os.getenv('OPS_CONTACT','Dellivery NDR desk'))
@@ -248,7 +249,9 @@ app.include_router(desk)
 
 @app.get('/health')
 def health():
-    return {'status':'ok'}
+    import llm
+    return {'status':'ok','eval_enabled':enabled(),'model':os.getenv('LOCAL_MODEL','disabled'),
+            'model_ready':bool(os.getenv('LOCAL_MODEL')) and llm.ready()}
 
 @app.exception_handler(RequestValidationError)
 async def invalid(request,exc):
