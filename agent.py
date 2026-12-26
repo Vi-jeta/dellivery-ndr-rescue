@@ -136,6 +136,7 @@ def confirms(text,action):
     # Match the complete answer so "yes, but..." is never treated as consent.
     answer=re.sub(r"[,!।.，]+"," ",text).strip()
     answer=" ".join(answer.split())
+    answer=re.sub(r"^(?:yes )?please (?=send |share |book |schedule |return |cancel )","",answer)
     common=(
         r"yes(?: please)?(?: do| proceed| go ahead| confirm| correct| that['’]s right| that works| sounds good)?",
         r"(?:please )?(?:go ahead|confirm|proceed|do it)|confirmed|correct|sure|ok(?:ay)?|sounds good|that works(?: for me)?",
@@ -197,7 +198,7 @@ def interpret(c,msg,day=None):
     elif has('match|cricket|मैच|மேட்ச்|recommend a|phone batao|weather|movie|recipe'): model='other'
     elif has('discount|refund|free delivery|free shipping|cashback|छूट|रिफंड|मुफ्त|தள்ளுபடி|இலவச|பணத்தை திரும்ப'): model='promise'
     elif has('not ordered|did not order|didn.t order|cancel|return it|refuse|don.t want|do not want|nahi chahiye|नहीं चाहिए|வேண்டாம்|never ordered|wapas|वापस|रद्द|ரத்து|திருப்பி'): model='return'
-    elif has(r'\bqr\b|upi|online|prepaid|payment link|digital payment|ऑनलाइन|क्यूआर|भुगतान लिंक|ஆன்லைன|கட்டண இணைப்பு'): model='pay'
+    elif has(r'\bqr\b|upi|online|prepaid|(?:send|share) (?:me )?(?:the |a )?link|payment link|digital payment|ऑनलाइन|क्यूआर|भुगतान लिंक|ஆன்லைன|கட்டண இணைப்பு'): model='pay'
     elif has(r'(?<!-)\d{5,}|flat |house |plot |address|पता|முகவரி|landmark|near |के पास|அருகில்') or c.get('draft') or c.get('partial') or (c.get('reason_code')=='ADDRESS_ISSUE' and has(r'^\d+\s+[a-z]')):
         parts=[s.strip() for s in msg.split(',')]
         if len(parts)>=3:

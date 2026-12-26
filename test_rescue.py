@@ -306,3 +306,10 @@ def test_wait_does_not_write():
     send(i,'Monday after lunch')
     send(i,'yes, but wait')
     assert not app.db.execute('select 1 from jobs where awb=?',(i,)).fetchone()
+
+def test_payment_link_consent():
+    from agent import confirms
+    assert confirms('please send the link','prepaid')
+    assert not confirms('please send the link','rto')
+    assert not confirms('please send the link tomorrow','prepaid')
+    assert not confirms('please do not send the link','prepaid')
