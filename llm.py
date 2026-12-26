@@ -39,7 +39,7 @@ def ready():
     except httpx.HTTPError:
         return False
 
-def classify(text,language='en'):
+def classify(text,language='en',*,timeout=35):
     # Exclude likely contact/address data and all numeric content. Never pass case
     # records, shipment IDs, chat history or customer profiles into the model.
     if not os.getenv('LOCAL_MODEL') or len(text)>350: return ''
@@ -54,7 +54,7 @@ def classify(text,language='en'):
             f'{cleaned} =><|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n')
     try:
         response=httpx.post(ROOT+'/completion',json=dict(prompt=prompt,grammar=GRAMMAR,
-            temperature=0,n_predict=7,cache_prompt=True),timeout=15,trust_env=False)
+            temperature=0,n_predict=7,cache_prompt=True),timeout=timeout,trust_env=False)
         response.raise_for_status()
         result=response.json()['content'].strip()
         return result if result in LABELS else ''

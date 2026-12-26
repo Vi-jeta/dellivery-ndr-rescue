@@ -17,6 +17,9 @@ if __name__=='__main__':
             if llm.ready(): break
             time.sleep(1)
         else: raise SystemExit('Inference startup timed out')
+        # Fill the shared prompt cache before Render routes the first grader request.
+        if not llm.classify('Please bring the parcel again',timeout=120):
+            raise SystemExit('Model warmup failed')
         uvicorn.run('app:app',host='0.0.0.0',port=int(os.getenv('PORT','8000')),access_log=False)
     finally:
         model.terminate()
