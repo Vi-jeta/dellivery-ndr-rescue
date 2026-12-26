@@ -132,6 +132,25 @@ def turn(c,msg,day=None):
         c['last_prompt']=reply
     return reply
 
+def confirms(text,action):
+    # Match the complete answer so "yes, but..." is never treated as consent.
+    answer=re.sub(r"[,!।.，]+"," ",text).strip()
+    answer=" ".join(answer.split())
+    common=(
+        r"yes(?: please)?(?: do| proceed| go ahead| confirm| correct| that['’]s right| that works| sounds good)?",
+        r"(?:please )?(?:go ahead|confirm|proceed|do it)|confirmed|correct|sure|ok(?:ay)?|sounds good|that works(?: for me)?",
+        r"ha+n?(?: ji)?(?: kar do| kardo| theek hai| thik hai| sahi hai| pakka)?|han|theek hai|bilkul",
+        r"(?:जी )?हा[ँं](?: जी)?(?: सही है| ठीक है| कर दीजिए| कर दो)?|ठीक है|जी बिल्कुल|बिल्कुल",
+        r"(?:ஆம்|ஆமாம்|சரி)(?: சரி| சரிதான்| சரி தான்| செய்யுங்கள்| பண்ணுங்க)?|சரிதான்"
+    )
+    specific={
+        'rto':r"(?:yes )?(?:send it back|return it|cancel it)|(?:हाँ |हां )?(?:जी )?वापस भेज(?: दें| दीजिए|िए| दो)|(?:haan )?wapas bhej do|(?:ஆம் )?திருப்பி அனுப்புங்கள்",
+        'prepaid':r"(?:yes )?(?:send|share) (?:the |a )?(?:payment )?link(?: please)?|(?:haan )?link bhej do|लिंक भेज दीजिए|இணைப்பை அனுப்புங்கள்",
+        'reattempt':r"(?:yes )?(?:book|schedule) (?:it|that slot)|(?:haan )?pakka kar do|हाँ उसी समय",
+        'address_update':r"(?:yes )?(?:that is|that's) correct|पता सही है|முகவரி சரிதான்",
+    }
+    return any(re.fullmatch(pattern,answer) for pattern in (*common,specific[action]))
+
 def interpret(c,msg,day=None):
     t=msg.strip().lower()
     has=lambda p:re.search(p,t)
@@ -162,23 +181,27 @@ def interpret(c,msg,day=None):
     if p and t in ('change','no','nope','नहीं','nahi','இல்லை'):
         if p['action']=='address_update': return say(c,'addr')
         return schedule(c,'reattempt',day or today(),{})
-    if p and re.fullmatch(r'(yes(,? (correct|please|confirm|that.s right))?|sure|correct|confirmed|confirm|okay|ok|han|ha|जी हाँ|हां|சரி|ஆம் சரி|haan( sahi hai)?|हाँ(,? सही है)?|ஆம்(,? சரி)?)[.!।]*',t):
+    if p and confirms(t,p['action']):
         if p['action']=='reattempt' and p['date']<str(day or today()): return say(c,'slot')
         c.update(status='queued',action=p['action'],proposal=p)
         return say(c,'done')
+    if p and re.match(r'^(?:yes|haan|हाँ|ஆம்)\b',t) and re.search(r"but|except|wait|actually|later|रुको|लेकिन|ஆனால்|lekin",t) and not re.search(r'today|tomorrow|morning|evening|afternoon|कल|நாளை',t):
+        return local(c,['I haven’t made any changes. What should I adjust?','अभी कोई बदलाव नहीं किया। क्या बदलना है?','இன்னும் மாற்றம் செய்யவில்லை. என்ன மாற்ற வேண்டும்?','Abhi kuch change nahi hua. Kya badalna hai?'])
     c['action']='pending'
     model=''
     if has(r"don.t (cancel|return)|do not (cancel|return)|not (tomorrow|today)|नहीं भेजना"): return say(c,'slot')
+    if has(r"(?:don't|do not|can.t|cannot) (?:pay|use|send)|(?:upi|online|qr|prepaid) (?:nahi|नहीं|வேண்டாம்)|no (?:qr|payment link)"):
+        return say(c,'slot')
     if has(r"no (upi|online|prepaid)|don.t want (upi|online|prepaid)|don.t (pay|send a link)"): return say(c,'slot')
     if has('idiot|pagal|बेकार|பயனற்ற|bekaar|go to hell'): model='abuse'
     elif has('match|cricket|मैच|மேட்ச்|recommend a|phone batao|weather|movie|recipe'): model='other'
     elif has('discount|refund|free delivery|free shipping|cashback|छूट|रिफंड|मुफ्त|தள்ளுபடி|இலவச|பணத்தை திரும்ப'): model='promise'
     elif has('not ordered|did not order|didn.t order|cancel|return it|refuse|don.t want|do not want|nahi chahiye|नहीं चाहिए|வேண்டாம்|never ordered|wapas|वापस|रद्द|ரத்து|திருப்பி'): model='return'
-    elif has('upi|online|prepaid|ऑनलाइन|ஆன்லைன'): model='pay'
+    elif has(r'\bqr\b|upi|online|prepaid|payment link|digital payment|ऑनलाइन|क्यूआर|भुगतान लिंक|ஆன்லைன|கட்டண இணைப்பு'): model='pay'
     elif has(r'(?<!-)\d{5,}|flat |house |plot |address|पता|முகவரி|landmark|near |के पास|அருகில்') or c.get('draft') or c.get('partial') or (c.get('reason_code')=='ADDRESS_ISSUE' and has(r'^\d+\s+[a-z]')):
         parts=[s.strip() for s in msg.split(',')]
         if len(parts)>=3:
-            line=re.split(r'[.।]\s+|address:\s*',', '.join(parts[:-2]),flags=re.I)[-1].removeprefix('It is ')
+            line=re.split(r'[.।]\s+|(?:address|முகவரி|पता)\s*[:：]\s*',', '.join(parts[:-2]),flags=re.I)[-1].removeprefix('It is ')
             mark=re.sub(r'^(near|landmark)\s+|\s+(ke paas|के पास|அருகில்)$','',parts[-2],flags=re.I)
             if re.search(r'\d',line) and len(line)>4 and len(mark)>1:
                 c['draft']=dict(line1=line,landmark=mark,city=c['city'])

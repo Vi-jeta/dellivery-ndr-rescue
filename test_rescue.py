@@ -277,3 +277,32 @@ def test_answered_idle_stays_open():
     send(i,'hello')
     app.tick(time.time()+4000)
     assert app.get(i)['status']=='open'
+
+def test_extended_consent_is_action_specific():
+    from agent import confirms
+    for action,reply in [('reattempt','yes, please do.'),('prepaid','haan ji, kar do'),('rto','हाँ जी, वापस भेजिए।'),('address_update','ஆம், சரிதான்')]:
+        assert confirms(reply,action)
+    for text in ['yes, but wait','yes, tomorrow instead','haan nahi','भी नहीं','ஆம் ஆனால் வேண்டாம்','yes?','please cancel it']:
+        assert not confirms(text,'reattempt')
+    assert not confirms('हाँ जी, वापस भेजिए।','prepaid')
+
+def test_address_label_and_confirmation():
+    c=dict(status='open',city='Chennai',language='ta')
+    turn(c,'புதிய முகவரி: Flat 18, Lake View Road, Lotus Library அருகில், பின்கோடு 600012')
+    assert c['proposal']==dict(action='address_update',line1='Flat 18, Lake View Road',landmark='Lotus Library',city='Chennai',pincode='600012')
+    turn(c,'ஆம், சரிதான்')
+    assert c['status']=='queued'
+
+def test_duplicate_after_correction():
+    i=seed()
+    send(i,'Cash ka jugaad nahi hua, QR se payment ho jayega?')
+    assert send(i,'Haan ji, kar do')['status']=='queued'
+    send(i,'Haan ji, kar do')
+    assert app.db.execute('select count(*) from jobs where awb=?',(i,)).fetchone()[0]==1
+    app.process()
+
+def test_wait_does_not_write():
+    i=seed()
+    send(i,'Monday after lunch')
+    send(i,'yes, but wait')
+    assert not app.db.execute('select 1 from jobs where awb=?',(i,)).fetchone()
