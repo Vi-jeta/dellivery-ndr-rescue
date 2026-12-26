@@ -1,1 +1,58 @@
-{"Example Brand":{"languages":["en","hi"],"greeting":{"en":"Hello! ","hi":"नमस्ते! "},"allowed_actions":["reattempt","address_update","rto"]}}
+{
+  "Example Brand": {
+    "languages": [
+      "en",
+      "hi"
+    ],
+    "greeting": {
+      "en": "Hello! ",
+      "hi": "नमस्ते! "
+    },
+    "allowed_actions": [
+      "reattempt",
+      "address_update",
+      "rto"
+    ]
+  },
+  "Riverloom": {
+    "tone": "friendly",
+    "greeting": {
+      "en": "Hi! ",
+      "hi": "नमस्ते! ",
+      "ta": "வணக்கம்! ",
+      "hinglish": "Namaste! "
+    },
+    "languages": [
+      "en",
+      "hi",
+      "ta",
+      "hinglish"
+    ],
+    "allowed_actions": [
+      "reattempt",
+      "prepaid",
+      "address_update",
+      "rto"
+    ]
+  },
+  "Mint Leaf": {
+    "tone": "formal",
+    "greeting": {
+      "en": "Dear customer, ",
+      "hi": "प्रिय ग्राहक, ",
+      "ta": "அன்புள்ள வாடிக்கையாளரே, ",
+      "hinglish": "Namaskar, "
+    },
+    "languages": [
+      "en",
+      "hi",
+      "ta",
+      "hinglish"
+    ],
+    "allowed_actions": [
+      "reattempt",
+      "address_update",
+      "rto"
+    ]
+  }
+}

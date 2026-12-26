@@ -43,7 +43,7 @@ def classify(text,language='en',*,timeout=35):
     # Exclude likely contact/address data and all numeric content. Never pass case
     # records, shipment IDs, chat history or customer profiles into the model.
     if not os.getenv('LOCAL_MODEL') or len(text)>350: return ''
-    if re.search(r'\d|@|https?:|www\.|street|road|lane|apartment|flat|house|landmark|sector|nagar|near |gali|marg|पता|नगर|गली|सड़क|வீதி|தெரு|நகர்|முகவரி',text,re.I):
+    if re.search(r'\d|@|https?:|www\.|street|road|lane|residency|colony|building|my name|call me at|i live|mera naam|नाम है|என் பெயர்|apartment|flat|house|landmark|sector|nagar|near |gali|marg|पता|नगर|गली|सड़क|வீதி|தெரு|நகர்|முகவரி',text,re.I):
         return ''
     if language not in ('en','hi','ta','hinglish'): language='en'
     cleaned=re.sub(r'[<>|{}]',' ',text)

@@ -2,7 +2,9 @@ from agent import *
 import hashlib, copy, logging
 logging.getLogger("httpx").setLevel(logging.WARNING)
 from pydantic import BaseModel, SecretStr, Field
-from fastapi import APIRouter
+from fastapi import APIRouter, Header
+from contextvars import ContextVar
+from contextlib import contextmanager
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi import FastAPI, HTTPException, Depends
@@ -13,21 +15,25 @@ import threading, sqlite3, time, uuid, secrets, logging
 
 key=os.getenv('TMS_KEY')
 path=os.getenv('DB','sandbox.db' if key else 'demo.db')
-db=sqlite3.connect(path,check_same_thread=False)
+primary=sqlite3.connect(path,check_same_thread=False)
+active=ContextVar("database",default=primary)
 lock=threading.RLock()
-db.executescript("""
+SCHEMA="""
 pragma journal_mode=WAL;
 create table if not exists cases(id text primary key,phone text,body text);
 create table if not exists blocked(phone text primary key);
 create table if not exists jobs(id text primary key,awb text,action text,payload text,state text,tries integer,due real);
 create table if not exists seen(id text primary key);
-""")
+"""
+primary.executescript(SCHEMA)
+
+db=primary
 
 def save(c):
-    db.execute('insert or replace into cases values(?,?,?)',(c['awb'],c['customer']['phone'],json.dumps(c,ensure_ascii=False)))
+    active.get().execute('insert or replace into cases values(?,?,?)',(c['awb'],c['customer']['phone'],json.dumps(c,ensure_ascii=False)))
 
 def get(awb):
-    row=db.execute('select body from cases where id=?',(awb,)).fetchone()
+    row=active.get().execute('select body from cases where id=?',(awb,)).fetchone()
     if not row: raise HTTPException(404)
     return json.loads(row[0])
 
@@ -41,10 +47,10 @@ def example(i):
         items=[dict(name='T-shirt')],attempted_at=dt.datetime.now(dt.timezone.utc).isoformat())
 
 def ingest(rows):
-    with lock,db:
+    with lock,active.get():
         for c in rows:
-            if db.execute('select 1 from cases where id=?',(c['awb'],)).fetchone(): continue
-            muted=db.execute('select 1 from blocked where phone=?',(c['customer']['phone'],)).fetchone()
+            if active.get().execute('select 1 from cases where id=?',(c['awb'],)).fetchone(): continue
+            muted=active.get().execute('select 1 from blocked where phone=?',(c['customer']['phone'],)).fetchone()
             c.update(city=c['address']['city'],language=c['customer']['preferred_language'] or 'en',chat=[],status='blocked' if muted else 'open',action='no_reply',due=time.time()+1800)
             if not muted:
                 log(c,'System',c['reason_code']+' · '+c['attempted_at'])
@@ -54,33 +60,40 @@ def ingest(rows):
             save(c)
 
 def tick(now):
-    with lock,db:
-        for body, in db.execute("""select body from cases where json_extract(body,'$.status')='open' and json_extract(body,'$.due')<=?""",(now,)).fetchall():
+    with lock,active.get():
+        for body, in active.get().execute("""select body from cases where json_extract(body,'$.status')='open' and json_extract(body,'$.due')<=?""",(now,)).fetchall():
             c=json.loads(body)
             if c.get('reminded') or c.get('answered'):
                 c['status']='human'
+                log(c,'System','Transferred to desk after inactivity')
             else:
                 log(c,'Reminder',opening(c))
                 c.update(reminded=True,due=now+1800)
             save(c)
 
 def enqueue(c):
-    op=uuid.uuid4().hex
+    # Stable across process restarts and replay of the same NDR after a redeploy.
     a=c['action']
+    op=hashlib.sha256(json.dumps([c['awb'],c['ndr_id'],a,c.get('proposal')],sort_keys=True).encode()).hexdigest()[:32]
     data=c.get('proposal',{}).copy()
     data.pop('action',None)
     if a=='reattempt': data['note']=op
     if a=='prepaid': data={'mode':'prepaid'}
     if a=='rto': data={'reason':'Customer confirmed refusal'}
-    db.execute("insert into jobs values(?,?,?,?,'pending',0,0)",(op,c['awb'],a,json.dumps(data)))
+    if active.get().execute("select 1 from jobs where id=?",(op,)).fetchone():
+        # Rechecking a rejected PIN is a fresh validation, never a duplicate write.
+        active.get().execute("update jobs set state='pending',due=0,tries=0 where id=? and state='pin'",(op,))
+        c.update(operation=op,sync='pending')
+        return
+    active.get().execute("insert into jobs values(?,?,?,?,'pending',0,0)",(op,c['awb'],a,json.dumps(data)))
     c.update(operation=op,sync='pending')
     log(c,'System',a+' · pending · '+op)
 
 def handle(awb,x):
-    with lock,db:
+    with lock,active.get():
         c=get(awb)
         if not isinstance(x.get('id'),str) or not x['id']: raise HTTPException(422,'Provide a unique message id')
-        if not db.execute('insert or ignore into seen values(?)',(awb+':'+x['id'],)).rowcount: return c
+        if not active.get().execute('insert or ignore into seen values(?)',(awb+':'+x['id'],)).rowcount: return c
         mode=x.get('mode','customer')
         t=x.get('text','').strip()
         if c['status']=='blocked': return c
@@ -104,11 +117,11 @@ def handle(awb,x):
                 if c['action']=='close_politely': log(c,'Desk','Help - '+os.getenv('OPS_CONTACT','Dellivery NDR desk'))
             if c['status']=='blocked':
                 phone=c['customer']['phone']
-                db.execute('insert or ignore into blocked values(?)',(phone,))
-                for other, in db.execute('select id from cases where phone=?',(phone,)).fetchall():
+                active.get().execute('insert or ignore into blocked values(?)',(phone,))
+                for other, in active.get().execute('select id from cases where phone=?',(phone,)).fetchall():
                     obj=c if other==awb else get(other)
                     obj.update(status='blocked',action='opt_out',proposal={})
-                    db.execute("update jobs set state='cancelled' where awb=? and state='pending'",(other,))
+                    active.get().execute("update jobs set state='cancelled' where awb=? and state='pending'",(other,))
                     enqueue(obj)
                     save(obj)
             elif before=='open' and c['status']=='queued': enqueue(c)
@@ -135,12 +148,14 @@ def request(token,route,op,data):
     headers={'Authorization':'Bearer '+token}
     if op: headers['Idempotency-Key']=op
     r=httpx.request('POST' if op else 'GET','https://d2fx6o52qv8n2b.cloudfront.net/v1/'+route,headers=headers,json=data,timeout=10)
-    if r.status_code==429: last[token]+=int(r.headers.get('Retry-After','60'))
+    if r.status_code==429:
+        delay=r.headers.get('Retry-After','60')
+        last[token]+=float(delay) if re.fullmatch(r'\d+(\.\d+)?',delay) else 60
     r.raise_for_status()
     return r.json()
 
 def deliver(awb,a,p,op,tries):
-    token=sessions[awb] if awb.startswith('eval_') else key
+    token=None if active.get() is not primary else (sessions[awb] if awb.startswith("eval_") else key)
     call=api if token==key else lambda *args: api(*args,token=token)
     awb=awb.split('_',2)[2] if awb.startswith('eval_') else awb
     route='shipments/'+awb
@@ -158,23 +173,23 @@ def deliver(awb,a,p,op,tries):
     return 'synced'
 
 def process(target=None):
-    with lock,db:
-        row=db.execute("select * from jobs where state='pending' and due<=? and ((? is null and substr(awb,1,5)!='eval_') or awb=?) order by action='opt_out' desc,rowid limit 1",(time.time(),target,target)).fetchone()
+    with lock,active.get():
+        row=active.get().execute("select * from jobs where state='pending' and due<=? and ((? is null and substr(awb,1,5)!='eval_') or awb=?) order by action='opt_out' desc,rowid limit 1",(time.time(),target,target)).fetchone()
         if not row: return False
         op,awb,a,p,_,tries,_=row
-        db.execute('update jobs set tries=tries+1 where id=?',(op,))
+        active.get().execute('update jobs set tries=tries+1 where id=?',(op,))
     try: result=deliver(awb,a,json.loads(p),op,tries)
     except httpx.HTTPStatusError as e:
         result='review' if 400<=e.response.status_code<500 and e.response.status_code not in (408,429) else 'pending'
     except (httpx.HTTPError,ValueError,KeyError): result='pending'
     if result=='pending' and tries>=4: result='review'
-    with lock,db:
+    with lock,active.get():
         c=get(awb)
         if c.get('operation')!=op:
             log(c,'System',a+' · superseded · '+result+' · '+op)
             save(c)
             return True
-        db.execute('update jobs set state=?,due=? where id=?',(result,time.time()+min(300,3*2**tries),op))
+        active.get().execute('update jobs set state=?,due=? where id=?',(result,time.time()+min(300,3*2**tries),op))
         c['sync']=result
         if a!='opt_out':
             if result=='pin':
@@ -226,26 +241,79 @@ def auth(credentials:HTTPBasicCredentials=Depends(HTTPBasic(auto_error=False))):
 
 app=FastAPI(lifespan=lifespan)
 desk=APIRouter(dependencies=[Depends(auth)])
-@desk.get('/')
+@desk.get('/desk')
 def home(): return FileResponse('index.html')
 @desk.get('/cases')
 def cases():
     with lock:
-        rows=db.execute("""select id,json_extract(body,'$.brand'),json_extract(body,'$.reason_code'),json_extract(body,'$.status'),json_extract(body,'$.action'),json_extract(body,'$.language'),json_extract(body,'$.sync'),json_array_length(body,'$.chat'),json_extract(body,'$.resolved_at')-json_extract(body,'$.chat[0][2]'),(select count(*) from json_each(cases.body,'$.chat') where json_extract(value,'$[0]') in ('Desk','Reminder','Ops')) from cases order by rowid desc""").fetchall()
-    return dict(rows=rows,live=bool(key),cost=float(os.getenv('MESSAGE_INR','0.15')))
+        rows=active.get().execute("""select id,json_extract(body,'$.brand'),json_extract(body,'$.reason_code'),json_extract(body,'$.status'),json_extract(body,'$.action'),json_extract(body,'$.language'),json_extract(body,'$.sync'),json_array_length(body,'$.chat'),json_extract(body,'$.resolved_at')-json_extract(body,'$.chat[0][2]'),(select count(*) from json_each(cases.body,'$.chat') where json_extract(value,'$[0]') in ('Desk','Reminder','Ops')) from cases order by rowid desc""").fetchall()
+    return dict(rows=rows,live=active.get() is primary and bool(key),cost=float(os.getenv('MESSAGE_INR','0.15')))
 @desk.get('/cases/{awb}')
 def detail(awb):
     with lock:
         c=get(awb)
-        return dict(c,choices=choices(c))
+        return dict(c,choices=choices(c),customer={},address={})
 @desk.post('/cases/{awb}')
 def message(awb:str,x:dict):
     if awb.startswith('eval_'):
         if awb not in sessions: raise HTTPException(409,'Restart evaluation session')
         if x.get('mode','customer')=='customer': raise HTTPException(409,'Use evaluator channel')
-    return handle(awb,x)
+    handle(awb,x)
+    return detail(awb)
 
 app.include_router(desk)
+
+# Public reviewers get separate in-memory SQLite stores. Never use operator
+# credentials, customer datasets or grader sessions for these requests.
+previews={}
+@app.get('/')
+def review_home():
+    return FileResponse('index.html',headers={'Cache-Control':'no-store'})
+
+@contextmanager
+def preview_store(session):
+    if not re.fullmatch('[a-f0-9-]{36}',session): raise HTTPException(400)
+    now=time.monotonic()
+    with lock:
+        for k,(last,conn) in list(previews.items()):
+            if now-last>3600:
+                conn.close()
+                del previews[k]
+        if session not in previews:
+            if len(previews)>=48: raise HTTPException(503,'Demo capacity reached')
+            conn=sqlite3.connect(':memory:',check_same_thread=False)
+            conn.executescript(SCHEMA)
+        else: conn=previews[session][1]
+        previews[session]=(now,conn)
+        previous=active.set(conn)
+        try:
+            if not conn.execute('select 1 from cases limit 1').fetchone():
+                for i in range(12):
+                    event=example(i)
+                    event['brand']=['Riverloom','Mint Leaf','Northstar'][i%3]
+                    event['customer']['preferred_language']=['en','hi','ta','hinglish'][(11-i)//3]
+                    if i==11: event['reason_code']='CUSTOMER_NOT_REACHABLE'
+                    ingest([event])
+            tick(time.time())
+            yield
+        finally: active.reset(previous)
+
+@app.get('/demo/cases')
+def review_list(x_demo:str=Header()):
+    with preview_store(x_demo): return cases()
+
+@app.get('/demo/cases/{awb}')
+def review_detail(awb:str,x_demo:str=Header()):
+    with preview_store(x_demo): return detail(awb)
+
+@app.post('/demo/cases/{awb}')
+def review_send(awb:str,x:dict,x_demo:str=Header()):
+    with preview_store(x_demo):
+        if len(get(awb)['chat'])>=120: raise HTTPException(429,'Reset this demo to continue')
+        handle(awb,x)
+        process(awb)
+        return detail(awb)
+
 
 @app.get('/health')
 def health():
@@ -294,7 +362,7 @@ def start_eval(x:Start):
     cid=hashlib.sha256((token+':'+x.awb).encode()).hexdigest()
     with turn_lock(cid):
         with lock:
-            exists=db.execute('select 1 from cases where id=?',(internal,)).fetchone()
+            exists=active.get().execute('select 1 from cases where id=?',(internal,)).fetchone()
         if not exists:
             page=1
             while page:
@@ -319,7 +387,7 @@ conversations={}
 def finish(internal):
     for _ in range(8):
         with lock:
-            row=db.execute("select due from jobs where awb=? and state='pending'",(internal,)).fetchone()
+            row=active.get().execute("select due from jobs where awb=? and state='pending'",(internal,)).fetchone()
         if not row: return
         time.sleep(max(0,row[0]-time.time()))
         process(internal)
@@ -335,7 +403,7 @@ def eval_message(id:str,x:Message):
             c=handle(internal,dict(text=x.text,id=uuid.uuid4().hex))
             related=[internal]
             if c['status']=='blocked':
-                related=[i for i, in db.execute('select id from cases where phone=?',(c['customer']['phone'],))]
+                related=[i for i, in active.get().execute('select id from cases where phone=?',(c['customer']['phone'],))]
                 for i in related: sessions[i]=sessions[internal]
         for i in related: finish(i)
         with lock:

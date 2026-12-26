@@ -132,7 +132,7 @@ def turn(c,msg,day=None):
 def interpret(c,msg,day=None):
     t=msg.strip().lower()
     has=lambda p:re.search(p,t)
-    if has(r'^(please\s+)?stop\b|unsubscribe|stop messaging|do not contact|don.t message|messages? band karo|संदेश बंद|செய்திகளை நிறுத்த'):
+    if has(r'^(please\s+)?stop\b|unsubscribe|opt[ -]?out|stop messaging|stop sending|मैसेज बंद|संदेश मत भेज|செய்தி அனுப்பாத|do not contact|don.t message|messages? band karo|संदेश बंद|செய்திகளை நிறுத்த'):
         c.update(status='blocked',action='opt_out',proposal={})
         return ''
     if c['status']!='open': return ''
@@ -162,7 +162,7 @@ def interpret(c,msg,day=None):
     if has(r"no (upi|online|prepaid)|don.t want (upi|online|prepaid)|don.t (pay|send a link)"): return say(c,'slot')
     if has('idiot|pagal|बेकार|பயனற்ற|bekaar|go to hell'): model='abuse'
     elif has('match|cricket|मैच|மேட்ச்'): model='other'
-    elif has('discount|refund|free delivery|छूट|தள்ளுபடி'): model='promise'
+    elif has('discount|refund|free delivery|free shipping|cashback|छूट|रिफंड|मुफ्त|தள்ளுபடி|இலவச|பணத்தை திரும்ப'): model='promise'
     elif has('not ordered|did not order|didn.t order|cancel|return it|refuse|don.t want|do not want|nahi chahiye|नहीं चाहिए|வேண்டாம்|never ordered|wapas|वापस|रद्द|ரத்து|திருப்பி'): model='return'
     elif has('upi|online|prepaid|ऑनलाइन|ஆன்லைன'): model='pay'
     elif has(r'(?<!-)\d{5,}|flat |house |plot |address|पता|முகவரி|landmark|near |के पास|அருகில்') or c.get('draft') or c.get('partial') or (c.get('reason_code')=='ADDRESS_ISSUE' and has(r'^\d+\s+[a-z]')):
@@ -194,7 +194,13 @@ def interpret(c,msg,day=None):
     else:
         answer=schedule(c,t,day or today(),p)
         if answer: return answer
-        model=local_intent(t,c.get('language','en'))
+        # Remove known identifiers before the local classifier's own input checks.
+        safe=t
+        for value in (c.get('customer',{}).get('name'),c.get('city'),c.get('address',{}).get('line1'),c.get('awb')):
+            if value:
+                for token in value.lower().split():
+                    if len(token)>1: safe=safe.replace(token,' ')
+        model=local_intent(safe,c.get('language','en'))
         if model:
             c['inference']='Qwen · '+model
         if model=='retry': return schedule(c,'reattempt',day or today(),{})
@@ -203,6 +209,7 @@ def interpret(c,msg,day=None):
             return say(c,'review')
         if model=='address': return say(c,'addr')
     if model in ('return','pay'):
+        for field in ('scheduling','slot','delivery_date','time_conflict','draft','partial'): c.pop(field,None)
         key='rto' if model=='return' else 'prepaid'
         c['proposal']=dict(action=key)
         return (c['brand']+' · ₹'+str(c['cod_amount'])+' · ' if key=='rto' else '')+say(c,key)

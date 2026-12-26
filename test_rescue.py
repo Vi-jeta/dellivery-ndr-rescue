@@ -23,7 +23,7 @@ def test_reminder():
     app.tick(time.time()+1803)
     app.tick(time.time()+3700)
     c=app.get(i)
-    assert c['status']=='human' and len(c['chat'])==3
+    assert c['status']=='human' and sum(r=='Reminder' for r,_,_ in c['chat'])==1
 
 def test_stop():
     i=seed()
@@ -206,3 +206,39 @@ def test_model_only_proposes(monkeypatch):
     assert c['proposal']=={'action':'prepaid'} and c['status']=='open'
     turn(c,'yes')
     assert c['status']=='queued'
+
+def test_public_demo_isolation(monkeypatch):
+    monkeypatch.setenv('DESK_PASSWORD','private')
+    monkeypatch.setattr(app,'key','never-use-this')
+    monkeypatch.setattr(app,'api',lambda *a,**kw: (_ for _ in ()).throw(AssertionError()))
+    client=TestClient(app.app)
+    one,two=[{'X-Demo':str(uuid.uuid4())} for _ in range(2)]
+    assert client.get('/').status_code==200
+    assert client.get('/desk').status_code==401
+    assert client.get('/cases').status_code==401
+    url='/demo/cases/DEMO000011'
+    for text in ['morning please','today','yes']:
+        r=client.post(url,headers=one,json={'id':uuid.uuid4().hex,'text':text})
+        assert r.status_code==200
+    if app.today().weekday()!=6: assert r.json()['sync']=='simulated'
+    assert client.get(url,headers=two).json()['action']=='no_reply'
+    assert client.get('/demo/cases/'+seed(),headers=one).status_code==404
+
+def test_retry_after(monkeypatch):
+    now=[100.]
+    monkeypatch.setattr(app.time,'monotonic',lambda:now[0])
+    monkeypatch.setattr(app.time,'sleep',lambda delay:now.__setitem__(0,now[0]+delay))
+    def mock(*a,**kw):
+        return app.httpx.Response(429,headers={'Retry-After':'7'},request=app.httpx.Request('GET','https://example.org'))
+    monkeypatch.setattr(app.httpx,'request',mock)
+    for _ in range(2):
+        try: app.api('ndr',token='isolated-rate-test')
+        except app.httpx.HTTPStatusError: pass
+    assert now[0]>=109
+
+def test_named_customer_mask(monkeypatch):
+    import agent
+    captured=[]
+    monkeypatch.setattr(agent,'local_intent',lambda text,lang:captured.append(text))
+    turn(dict(status='open',customer={'name':'Test Person'},city='Delhi'),'Test Person in Delhi here')
+    assert captured and all(word not in captured[0] for word in ('test','person','delhi'))

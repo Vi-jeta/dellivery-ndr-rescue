@@ -1,17 +1,24 @@
 <!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><link rel=icon href=data:,><title>Dellivery · Rescue desk</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f2f4f6;color:#192635;font:14px system-ui}header,nav,.row,form{display:flex;align-items:center;gap:12px}header{background:#142532;color:white;padding:18px 4%}strong{font-size:21px;letter-spacing:-1px}strong i{color:#65dfb6}main{max-width:1450px;margin:auto;padding:22px 4%}h1{font-size:26px;margin:0 0 16px}small{color:#677787;font-size:12px}header small{margin-left:auto;color:#93ebcc}nav{display:grid;grid-template-columns:repeat(4,1fr);margin-bottom:18px}article,section,aside{background:white;border:1px solid #dbe2e6;border-radius:13px;overflow:hidden}article{padding:15px 20px}article b{display:block;font-size:26px;margin-top:5px}section{display:grid;grid-template-columns:34% 66%;height:64vh;min-height:480px}aside{border:0;border-radius:0;overflow:auto;border-right:1px solid #ddd}input,button,select{font:inherit;padding:10px;border-radius:8px;border:1px solid #d3dce0;background:white;min-width:0;color:inherit}button{cursor:pointer}button:hover,.active{background:#e3f6ef}.row,form{padding:14px;flex-wrap:wrap}input{flex:1}#list button{display:block;width:100%;text-align:left;border:0;border-radius:0;border-bottom:1px solid #eee;padding:15px;line-height:1.8}em{float:right;font-style:normal;color:#087259;font-size:12px}#room{display:flex;flex-direction:column;min-height:0}#chat{flex:1;overflow:auto;background:#edf3f2;padding:20px}p{background:white;padding:12px 15px;width:fit-content;max-width:85%;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:4px 14px 14px;line-height:1.55;margin:0 0 14px}.Customer{background:#c7f2df;margin-left:auto}.System{margin:auto auto 10px;color:#526474;background:none;font-size:12px}#send{background:#09765e;color:white;border:0}#info{flex:1}footer{margin:12px 0;color:#627382;font-size:12px}@media(max-width:800px){section{display:block;height:auto}aside{height:250px}#room{height:600px}nav{grid-template-columns:1fr 1fr}article{padding:10px}}
+#guide{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;color:#385362}#guide a{color:#076950}#guide button{margin-left:auto;padding:6px 10px}#info{overflow-wrap:anywhere}#room{min-width:0}#list button{overflow-wrap:anywhere}#chat{min-height:120px}#choices button{font-size:13px}
+@media(max-width:800px){#room{height:680px}nav b{font-size:18px}#guide{font-size:12px}#msg{min-width:120px}}
 </style>
 <header><strong>Dellivery<i>.</i></strong> / &nbsp; Operations <small id=env></small></header>
-<main><h1>Rescue desk</h1><nav id=metrics></nav>
+<main><h1>Rescue desk</h1><div id=guide></div><nav id=metrics></nav>
 <section><aside><div class=row><input id=q placeholder="AWB, brand, reason, language"><select id=filter><option value="">All cases</option><option>open</option><option>human</option><option>queued</option><option>done</option><option>blocked</option><option>closed</option></select></div><div id=list></div></aside>
 <div id=room><div class=row><div id=info>Loading shipments…</div><button id=take hidden>Take over</button></div><div id=chat></div><div id=choices style="display:flex;gap:6px;flex-wrap:wrap;padding:0 12px;background:#edf3f2"></div>
-<form id=form><select id=mode><option value=customer>Customer</option><option value=ops>Desk</option></select><input id=msg placeholder="Try “tomorrow evening”" maxlength=1500><select id=template hidden><option value=slot>Ask for time</option><option value=addr>Ask for address</option><option value=prepaid>Offer payment link</option><option value=rto>Confirm return</option></select><button id=send>Send</button></form></div></section>
+<form id=form><select id=mode><option value=customer>Customer</option><option value=ops>Desk</option></select><input id=msg aria-label='Customer message' placeholder="Try “tomorrow evening”" maxlength=1500><select id=template hidden><option value=slot>Ask for time</option><option value=addr>Ask for address</option><option value=prepaid>Offer payment link</option><option value=rto>Confirm return</option></select><button id=send>Send</button></form></div></section>
 <footer id=note></footer></main>
 <script>
-const $=id=>document.getElementById(id),esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+const $=id=>document.getElementById(id),esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+const demo=location.pathname==='/',sid=sessionStorage.demoId||(sessionStorage.demoId=crypto.randomUUID())
+if(demo){
+$('guide').innerHTML='<b>Reviewer demo</b> Synthetic shipments only. Try “morning please”, then pick a day. <a href="/desk">Operator login</a><button id="reset">New demo</button>'
+$('reset').onclick=()=>{sessionStorage.removeItem('demoId');location.reload()}
+}
 let rows=[],id='',current,limit=80
-async function api(url,data){let r=await fetch(url,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{});if(!r.ok)throw Error('Request failed '+r.status);return r.json()}
+async function api(url,data){let r=await fetch((demo?'/demo':'')+url,{headers:{'Content-Type':'application/json',...(demo?{'X-Demo':sid}:{})},...(data?{method:'POST',body:JSON.stringify(data)}:{})});if(!r.ok)throw Error('Request failed '+r.status);return r.json()}
 function render(){
 let a=rows.filter(r=>(!$('filter').value||r[3]==$('filter').value)&&r.join(' ').toLowerCase().includes($('q').value.toLowerCase()))
 $('list').innerHTML=a.slice(0,limit).map(([i,b,r,s])=>'<button data-id="'+esc(i)+'" class="'+(id==i?'active':'')+'"><em>'+esc(s)+'</em><b>'+esc(b)+'</b> · '+esc(i.slice(-8))+'<br><small>'+esc(r.replaceAll('_',' ').toLowerCase())+'</small></button>').join('')+(a.length>limit?'<button>Load more</button>':a.length?'':'No matching cases')
@@ -23,7 +30,7 @@ let c=await api('/cases/'+encodeURIComponent(i));if(i!==id)return
 current=c
 $('choices').replaceChildren(...(c.choices||[]).map(([label,value])=>{
 let b=document.createElement('button');b.textContent=label;b.style.cssText='color:#08664e;margin:6px 0;font-weight:600'
-b.onclick=()=>{if(id===i){$('msg').value=value;post('customer')}};return b
+b.onclick=()=>{if(id===i&&!busy){$('msg').value=value;post('customer')}};return b
 }))
 $('info').innerHTML='<b>'+esc(c.brand)+' · '+esc(i.replace(/^eval_[a-f0-9]+_/,''))+'</b><br><small>'+esc([i.startsWith("eval_")?"Evaluator":"Desk",c.city,c.language,c.status,c.action,c.sync,c.operation].filter(Boolean).join(' · '))+'</small>'
 $('take').hidden=!['open','human'].includes(c.status)
@@ -35,20 +42,20 @@ if($('chat').innerHTML!==html){$('chat').innerHTML=html;$('chat').scrollTop=1e7}
 }
 async function refresh(){
 let d=await api('/cases');rows=d.rows
-$('env').textContent=d.live?'● TMS sandbox':'● Offline simulation'
+$('env').textContent=demo?'● Simulated writes':d.live?'● TMS sandbox':'● Operator desk'
 let contacted=rows.filter(r=>r[9]>0).length,resolved=rows.filter(r=>r[3]=='done'),n=resolved.filter(r=>r[4]!='rto').length
 let durations=resolved.map(r=>r[8]).filter(Number.isFinite).sort((a,b)=>a-b),m=durations.length
 let median=m?Math.round((durations[Math.floor((m-1)/2)]+durations[Math.floor(m/2)])/2):null
 $('metrics').innerHTML=Object.entries({'Contacted':contacted+' / '+rows.length,'Resolved':resolved.length,'Rescued / contacted':contacted?(100*n/contacted).toFixed(1)+'%':'—','Median resolution':m?(median<60?median+' s':Math.round(median/60)+' min'):'—'}).map(([a,b])=>'<article><small>'+a+'</small><b>'+b+'</b></article>').join('')
 $('note').textContent=n+' recovery requests · ₹'+(175*n).toLocaleString('en-IN')+' potential savings at ₹175 per avoided return. Delivery success unverified. Estimated chat cost per recovery request '+(n?'₹'+(rows.reduce((v,r)=>v+r[9],0)*d.cost/n).toFixed(2):'—')+' at ₹'+d.cost+' per outbound message.'
-if(rows.length)await select(id||rows[0][0])
+if(rows.length)await select(rows.some(r=>r[0]===id)?id:rows[0][0])
 }
 function swap(){$('template').hidden=$('mode').value!='ops';$('msg').hidden=!$('template').hidden}
 $('mode').onchange=swap
 $('list').onclick=e=>{let b=e.target.closest('button');if(b)b.dataset.id?select(b.dataset.id):(limit+=80,render())}
 $('q').oninput=$('filter').onchange=render
-async function post(mode){if(!id)return;try{await api('/cases/'+encodeURIComponent(id),{mode,text:mode=='ops'?$('template').value:$('msg').value,id:crypto.randomUUID()});$('msg').value='';await refresh()}catch(e){alert(e.message)}}
+async function post(mode){if(!id||busy)return;busy=true;$('send').disabled=true;$('send').textContent='Working…';try{await api('/cases/'+encodeURIComponent(id),{mode,text:mode=='ops'?$('template').value:$('msg').value,id:crypto.randomUUID()});$('msg').value='';await refresh()}catch(e){alert(e.message)}finally{busy=false;$('send').textContent='Send';$('send').disabled=current?.status==='blocked'}}
 $('form').onsubmit=e=>{e.preventDefault();post($('mode').value)}
 $('take').onclick=()=>post(current.status=='human'?'resume':'take')
-refresh();setInterval(refresh,5000)
+let busy=false;refresh();setInterval(()=>{if(!busy&&!document.hidden)refresh()},5000)
 </script></html>
